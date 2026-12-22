@@ -102,9 +102,13 @@ router.patch('/:id', requireAuth, requireAdmin, async (req, res, next) => {
     }
     const existing = rows[0];
     const [oldMemberRows] = await conn.query(
-      'SELECT member_name, completed_at, sequence_order FROM chore_members WHERE chore_id = ? ORDER BY sequence_order ASC',
+      'SELECT member_name, completed_at, sequence_order FROM chore_members WHERE chore_id = ? ORDER BY sequence_order ASC FOR UPDATE',
       [choreId]
     );
+    if (existing.last_json != null || oldMemberRows.some(member => member.completed_at != null)) {
+      await conn.rollback();
+      return res.status(409).json({ error: 'This task cannot be edited after work has started.' });
+    }
     const oldNames = oldMemberRows.map((x) => x.member_name).join('|');
     const newNames = members.join('|');
     const changed =
@@ -147,14 +151,33 @@ router.patch('/:id', requireAuth, requireAdmin, async (req, res, next) => {
   }
 });
 
-router.delete('/:id', requireAuth, async (req, res, next) => {
+router.delete('/:id', requireAuth, requireAdmin, async (req, res, next) => {
   const choreId = Number(req.params.id);
   let conn;
   try {
     conn = await pool.getConnection();
+    await conn.beginTransaction();
+    const [rows] = await conn.query(
+      'SELECT id, last_json FROM chores WHERE id = ? AND room_id = ? LIMIT 1 FOR UPDATE',
+      [choreId, req.auth.roomId]
+    );
+    if (rows.length === 0) {
+      await conn.rollback();
+      return res.status(404).json({ error: 'Task not found' });
+    }
+    const [members] = await conn.query(
+      'SELECT completed_at FROM chore_members WHERE chore_id = ? FOR UPDATE',
+      [choreId]
+    );
+    if (rows[0].last_json != null || members.some(member => member.completed_at != null)) {
+      await conn.rollback();
+      return res.status(409).json({ error: 'This task cannot be deleted after work has started.' });
+    }
     await conn.query('DELETE FROM chores WHERE id = ? AND room_id = ?', [choreId, req.auth.roomId]);
+    await conn.commit();
     return res.json(await getChoresSnapshot(conn, req.auth.roomId));
   } catch (err) {
+    if (conn) await conn.rollback().catch(() => {});
     return next(err);
   } finally {
     if (conn) conn.release();

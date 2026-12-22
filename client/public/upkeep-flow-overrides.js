@@ -20,6 +20,9 @@
   let editingBillId = null;
   let expandedBillId = null;
   let expandedHistoryBillId = null;
+  let editingTaskId = null;
+  let editingTaskName = '';
+  let editingTaskMembers = [];
   let syncedBillData = null;
   let syncedTaskData = null;
   let volatileDb = null;
@@ -158,7 +161,7 @@
         type: task.type,
         done: Object.fromEntries(Object.entries(task.done || {}).map(([name, at]) => [phoneForName(name, members), at]).filter(([phone]) => phone)),
         turn: Math.max(0, sequenceNames.indexOf(current)), to: null,
-        by: 'Community', at: previousById.get(String(task.id))?.at || Date.now(),
+        by: 'Community', at: previousById.get(String(task.id))?.at || Date.now(), last: task.last || null,
       };
     });
     const history = (state.choreHistory || []).map(item => ({
@@ -190,6 +193,12 @@
     if (billsChanged && heading === 'Your Bills') renderFeaturePage('bills');
     if (billsChanged && heading === 'Bills History') renderSharedList('bills', 'history');
     if (tasksChanged && heading === 'Your Task') renderFeaturePage('mytasks');
+    if (tasksChanged && heading === 'Task Manage' && workspace?.querySelector('[data-upkeep-task-tab="all"].on')) {
+      renderSharedList('mytasks', 'all');
+    }
+    if (tasksChanged && heading === 'Tasks History' && workspace?.querySelector('[data-upkeep-task-tab="history"].on')) {
+      renderSharedList('mytasks', 'history');
+    }
     if (billsChanged && heading === 'Bill Sharing' && workspace?.querySelector('[data-tab="all"].on')) {
       workspace.querySelector('[data-tab="all"]')?.click();
     }
@@ -234,6 +243,8 @@
     const isBills = page === 'bills';
     const allBillsView = isBills && view === 'all';
     const historyView = isBills && view === 'history';
+    const allTasksView = !isBills && view === 'all';
+    const taskHistoryView = !isBills && view === 'history';
     const storageKey = isBills ? `upkeep_bills_${communityKey()}` : `upkeep_tasks_${communityKey()}`;
     let data = isBills ? syncedBillData : syncedTaskData;
     if (!data) {
@@ -254,7 +265,9 @@
             (bill.type === 'individual'
               ? bill.members[bill.turn] === currentUser.phone
               : !bill.paid?.[currentUser.phone]))
-      : data.tasks || [];
+      : taskHistoryView ? data.history || []
+        : allTasksView ? data.tasks || []
+          : (data.tasks || []).filter(task => task.seq?.length && task.seq[Number(task.turn) || 0] === currentUser.phone);
     const list = entries.slice().reverse().map(item => {
       if (isBills) {
         if (historyView) {
@@ -304,6 +317,10 @@
         const details = item.type === 'individual' ? individualDetails : sharedDetails;
         return `<div class="bs-card">${summary}${allBillsView && expanded ? `<div class="bs-more" id="bill-detail-${attr(String(item.id))}">${details}</div>` : ''}${due && !allBillsView ? `<button class="bs-done" data-upkeep-pay-bill="${attr(String(item.id))}">Payment Done</button>` : ''}${canRebill ? `<button class="bs-done bs-alt" data-upkeep-rebill-bill="${attr(String(item.id))}">Rebill</button>` : ''}${currentUser.role === 'Admin' && allBillsView ? `<div class="save-row"><button class="secondary" data-upkeep-edit-bill="${attr(String(item.id))}" ${locked ? 'disabled title="Locked after first payment"' : ''}>Edit</button><button class="secondary" data-upkeep-delete-bill="${attr(String(item.id))}" ${locked ? 'disabled title="Locked after first payment"' : ''}>Delete</button></div>` : ''}${editing ? `<div class="card"><div class="field"><label>Bill name</label><input id="editBillName" maxlength="160" value="${attr(item.name)}"></div><div class="field"><label>Total amount</label><input id="editBillAmount" type="number" min="0.01" step="0.01" value="${Number(item.total)}"></div><div class="field"><label>Bill type</label><select id="editBillType"><option value="sh" ${item.type === 'shared' ? 'selected' : ''}>Shared</option><option value="ind" ${item.type === 'ind' ? 'selected' : ''}>Individual</option></select></div><div class="save-row"><button class="secondary" data-upkeep-cancel-edit>Cancel</button><button class="save-btn" data-upkeep-save-edit="${attr(String(item.id))}">Save</button></div></div>` : ''}</div>`;
       }
+      if (taskHistoryView) {
+        const time = new Date(item.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+        return `<div class="bs-card"><div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>Work completed by ${escapeHtml(item.who || 'Member')}<br>${time}</small></span></div></div>`;
+      }
       const currentPhone = item.seq[item.turn] || item.seq[0];
       const nextPhone = item.seq.length ? item.seq[(item.turn + 1) % item.seq.length] : '';
       const currentName = item.names?.[currentPhone] || '\u2014';
@@ -312,6 +329,17 @@
       const status = due
         ? `Current turn: You \u00b7 Next turn: ${escapeHtml(nextName)}`
         : `Current turn: ${escapeHtml(currentName)} \u00b7 Next turn: ${escapeHtml(nextName)}`;
+      if (allTasksView) {
+        const started = Boolean(item.last?.t || Object.values(item.done || {}).some(Boolean));
+        const editing = String(editingTaskId) === String(item.id);
+        const taskDetails = `<div class="bs-more"><div class="bs-line"><span>Current turn</span><b>${escapeHtml(currentName)}</b></div><div class="bs-line"><span>Next turn</span><b>${escapeHtml(nextName)}</b></div><div class="bs-line"><span>Assigned sequence</span><b>${item.seq.map((phone, index) => `${index + 1}. ${escapeHtml(item.names?.[phone] || 'Member')}`).join('<br>')}</b></div><div class="bs-line"><span>Status</span><b>${started ? 'Started' : 'Not started'}</b></div></div>`;
+        const editorMembers = communityMembers().map(member => {
+          const order = editingTaskMembers.indexOf(member.phone);
+          return `<button type="button" class="${order >= 0 ? 'on' : ''}" data-upkeep-edit-task-member="${attr(member.phone)}">${order >= 0 ? `${order + 1}. ` : ''}${escapeHtml(member.name)}</button>`;
+        }).join('');
+        const editor = editing ? `<div class="card"><div class="field"><label for="editTaskName">Task name</label><input id="editTaskName" maxlength="160" value="${attr(editingTaskName)}"></div><label>Who will do it? Tap members in turn order</label><div class="bs-chips">${editorMembers}</div><div class="save-row"><button class="secondary" data-upkeep-cancel-task-edit>Cancel</button><button class="save-btn" data-upkeep-save-task="${attr(String(item.id))}">Save</button></div></div>` : '';
+        return `<div class="bs-card"><div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span></div>${taskDetails}${currentUser.role === 'Admin' ? `<div class="save-row"><button class="secondary" data-upkeep-edit-task="${attr(String(item.id))}" ${started ? 'disabled title="Locked after work starts"' : ''}>Edit</button><button class="secondary" data-upkeep-delete-task="${attr(String(item.id))}" ${started ? 'disabled title="Locked after work starts"' : ''}>Delete</button></div>` : ''}${editor}</div>`;
+      }
       return `<div class="bs-card"><div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span></div><button class="bs-done" data-upkeep-complete-task="${attr(String(item.id))}" ${due ? '' : 'disabled'}>Work Complete</button></div>`;
     }).join('');
     const workspace = $('contentPage');
@@ -319,12 +347,15 @@
     workspace.style.display = 'block';
     workspace.classList.add('bsw');
     $('bottomBar').classList.add('visible');
-    const title = historyView ? 'Bills History' : allBillsView ? 'Bill Sharing' : isBills ? 'Your Bills' : 'Your Task';
+    const title = historyView ? 'Bills History' : allBillsView ? 'Bill Sharing' : taskHistoryView ? 'Tasks History' : allTasksView ? 'Task Manage' : isBills ? 'Your Bills' : 'Your Task';
     const tabs = isBills && (allBillsView || historyView)
-      ? `<div class="bs-tabs"><button data-upkeep-add-bill>Add Bill</button><button data-tab="all" class="${allBillsView ? 'on' : ''}">All Bills</button><button data-tab="history" class="${historyView ? 'on' : ''}">Bills History</button></div>` : '';
+      ? `<div class="bs-tabs"><button data-upkeep-add-bill>Add Bill</button><button data-tab="all" class="${allBillsView ? 'on' : ''}">All Bills</button><button data-tab="history" class="${historyView ? 'on' : ''}">Bills History</button></div>`
+      : !isBills && (allTasksView || taskHistoryView)
+        ? `<div class="bs-tabs">${currentUser.role === 'Admin' ? '<button data-upkeep-add-task>Add Task</button>' : ''}<button data-upkeep-task-tab="all" class="${allTasksView ? 'on' : ''}">All Tasks</button><button data-upkeep-task-tab="history" class="${taskHistoryView ? 'on' : ''}">Tasks History</button></div>` : '';
     const empty = historyView ? 'Paid bill history will appear here with dates.'
+      : taskHistoryView ? 'Completed tasks will appear here.'
       : isBills ? allBillsView ? 'No bills have been added yet.' : 'No bills in this PG / Mess yet.'
-        : 'No tasks in this PG / Mess yet.';
+        : 'No tasks have been added yet.';
     workspace.innerHTML = `<div class="bs"><div class="bs-bar"><button class="bs-back" id="sharedListBack">\u2190</button><h1>${title}</h1></div>${tabs}${list || `<div class="empty-note">${empty}</div>`}</div>`;
     $('sharedListBack').onclick = () => historyView ? renderSharedList('bills', billHistoryReturnView) : goHome();
     workspace.querySelectorAll('[data-upkeep-toggle-history-bill], [data-upkeep-toggle-history-payment]').forEach(button => button.addEventListener('click', () => {
@@ -333,6 +364,13 @@
       const historyKey = billId ? `shared:${billId}` : `payment:${paymentId}`;
       expandedHistoryBillId = expandedHistoryBillId === historyKey ? null : historyKey;
       renderSharedList('bills', 'history');
+    }));
+    workspace.querySelector('[data-upkeep-add-task]')?.addEventListener('click', () => {
+      activePageRoute = 'tasks';
+      previousFeatureRenderer('tasks');
+    });
+    workspace.querySelectorAll('[data-upkeep-task-tab]').forEach(button => button.addEventListener('click', () => {
+      renderSharedList('mytasks', button.dataset.upkeepTaskTab);
     }));
   }
 
@@ -362,6 +400,11 @@
       syncSharedManagement().catch(error => console.error('Could not refresh bills:', error));
       return;
     }
+    if (page === 'tasks') {
+      renderSharedList('mytasks', 'all');
+      syncSharedManagement().catch(error => console.error('Could not refresh tasks:', error));
+      return;
+    }
     if (page === 'bills' || page === 'mytasks') {
       renderSharedList(page);
       syncSharedManagement().catch(error => console.error('Could not refresh bills/tasks:', error));
@@ -371,6 +414,69 @@
   };
 
   document.addEventListener('click', async event => {
+    const editTask = event.target.closest('[data-upkeep-edit-task]');
+    const deleteTask = event.target.closest('[data-upkeep-delete-task]');
+    const saveTask = event.target.closest('[data-upkeep-save-task]');
+    const cancelTaskEdit = event.target.closest('[data-upkeep-cancel-task-edit]');
+    const editTaskMember = event.target.closest('[data-upkeep-edit-task-member]');
+    if (editTask || deleteTask || saveTask || cancelTaskEdit || editTaskMember) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (editTask) {
+        const task = syncedTaskData?.tasks.find(item => String(item.id) === String(editTask.dataset.upkeepEditTask));
+        if (!task) return toast('Task could not be loaded. Refresh the task list.');
+        editingTaskId = String(task.id);
+        editingTaskName = task.name;
+        editingTaskMembers = task.seq.slice();
+        renderSharedList('mytasks', 'all');
+        return;
+      }
+      if (editTaskMember) {
+        editingTaskName = $('editTaskName')?.value.trim() || editingTaskName;
+        const phone = editTaskMember.dataset.upkeepEditTaskMember;
+        const index = editingTaskMembers.indexOf(phone);
+        if (index >= 0) editingTaskMembers.splice(index, 1);
+        else editingTaskMembers.push(phone);
+        renderSharedList('mytasks', 'all');
+        return;
+      }
+      if (cancelTaskEdit) {
+        editingTaskId = null;
+        editingTaskName = '';
+        editingTaskMembers = [];
+        renderSharedList('mytasks', 'all');
+        return;
+      }
+      try {
+        const taskId = deleteTask?.dataset.upkeepDeleteTask || saveTask?.dataset.upkeepSaveTask;
+        let response;
+        if (deleteTask) {
+          if (!window.confirm('Delete this task?')) return;
+          response = await fetch(apiUrl(`/api/chores/${encodeURIComponent(taskId)}`), {
+            method: 'DELETE', headers: apiHeaders(),
+          });
+        } else {
+          const name = $('editTaskName')?.value.trim();
+          const members = editingTaskMembers.map(phone => communityMembers().find(member => member.phone === phone)?.name).filter(Boolean);
+          if (!name) throw new Error('Enter the task name.');
+          if (!members.length) throw new Error('Select at least one member.');
+          response = await fetch(apiUrl(`/api/chores/${encodeURIComponent(taskId)}`), {
+            method: 'PATCH', headers: apiHeaders(), body: JSON.stringify({ name, seq: members }),
+          });
+        }
+        const state = await response.json();
+        if (!response.ok) throw new Error(state.error || 'Could not update this task.');
+        applyTasksState(state);
+        editingTaskId = null;
+        editingTaskName = '';
+        editingTaskMembers = [];
+        renderSharedList('mytasks', 'all');
+        toast(deleteTask ? 'Task deleted' : 'Task updated');
+      } catch (error) {
+        toast(error.message);
+      }
+      return;
+    }
     const toggleBill = event.target.closest('[data-upkeep-toggle-bill]');
     if (toggleBill) {
       event.preventDefault();
@@ -552,7 +658,9 @@
         billAddReturnView = null;
       } else {
         applyTasksState(state);
-        renderSharedList('mytasks');
+        activePageRoute = 'tasks';
+        editingTaskId = null;
+        renderSharedList('mytasks', 'all');
       }
       toast(isBill ? 'Bill added for the community' : 'Task added for the community');
     } catch (error) {
