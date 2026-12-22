@@ -55,12 +55,15 @@ export async function initDatabase() {
 
     const [billHistoryColumns] = await conn.query(
       `SELECT TABLE_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
-       WHERE TABLE_SCHEMA = ? AND ((TABLE_NAME = 'bills' AND COLUMN_NAME = 'cycle_no')
+       WHERE TABLE_SCHEMA = ? AND ((TABLE_NAME = 'bills' AND COLUMN_NAME IN ('cycle_no', 'created_by_name'))
          OR (TABLE_NAME = 'bill_payments' AND COLUMN_NAME IN ('bill_id', 'cycle_no')))`, [dbName]
     );
     const existingBillHistoryColumns = new Set(billHistoryColumns.map(column => `${column.TABLE_NAME}.${column.COLUMN_NAME}`));
     if (!existingBillHistoryColumns.has('bills.cycle_no')) {
       await conn.query('ALTER TABLE bills ADD COLUMN cycle_no INT UNSIGNED NOT NULL DEFAULT 0 AFTER next_member_name');
+    }
+    if (!existingBillHistoryColumns.has('bills.created_by_name')) {
+      await conn.query("ALTER TABLE bills ADD COLUMN created_by_name VARCHAR(120) NOT NULL DEFAULT '' AFTER bill_type");
     }
     if (!existingBillHistoryColumns.has('bill_payments.bill_id')) {
       await conn.query('ALTER TABLE bill_payments ADD COLUMN bill_id BIGINT UNSIGNED NULL AFTER room_id');

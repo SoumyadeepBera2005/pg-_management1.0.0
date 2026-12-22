@@ -135,7 +135,7 @@
         id: String(bill.id), name: bill.t, total: Number(bill.a),
         type: bill.type === 'sh' ? 'shared' : 'individual', members: memberPhones,
         names: namesByPhone, turn: Math.max(0, memberNames.indexOf(currentName)),
-        paid, last: bill.last || null, by: 'Community', at: Number(bill.d || Date.now()), round: 0,
+        paid, last: bill.last || null, by: bill.by || 'Member', at: Number(bill.d || Date.now()), round: 0,
       };
     });
     const individualHistory = (state.billPayments || []).filter(item => item.type === 'ind').map(item => ({
@@ -419,7 +419,9 @@
               const time = paidAt ? new Date(Number(paidAt)).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
               return `<div class="bs-line"><span>${escapeHtml(item.names?.[phone] || 'Member')}</span><b class="${paidAt ? 'bill-paid-status' : 'bill-pending-status'}">${paidAt ? `${String.fromCharCode(9989)} ${time}` : 'Pending'}</b></div>`;
             }).join('');
-            return `<div class="bs-card"><div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>Shared, ${paidMembers.length} of ${item.members.length} paid</small></span><span class="bs-amt">\u20b9${Number(item.total).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</span></div><div class="bs-more" id="history-bill-detail-${attr(String(item.id))}">${details}</div></div>`;
+            const dateAdded = new Date(item.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+            const fullDetails = `<div class="bs-line"><span>Bill type</span><b>Shared</b></div><div class="bs-line"><span>Total amount</span><b>\u20b9${Number(item.total).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b></div><div class="bs-line"><span>Added by</span><b>${escapeHtml(item.by || 'Member')}</b></div><div class="bs-line"><span>Added on</span><b>${dateAdded}</b></div>${details}`;
+            return `<div class="bs-card"><button class="bs-row" data-upkeep-toggle-history-bill="${attr(String(item.id))}" aria-expanded="${expanded}" aria-controls="history-bill-detail-${attr(String(item.id))}"><span><b>${escapeHtml(item.name)}</b></span><span class="bs-amt">\u20b9${Number(item.total).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</span></button>${expanded ? `<div class="bs-more" id="history-bill-detail-${attr(String(item.id))}">${fullDetails}</div>` : ''}</div>`;
           }
           const time = new Date(item.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
           const historyKey = `payment:${item.id}`;

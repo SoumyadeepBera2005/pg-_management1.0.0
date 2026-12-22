@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS bills (
   title VARCHAR(160) NOT NULL,
   amount DECIMAL(12,2) NOT NULL,
   bill_type ENUM('sh', 'ind') NOT NULL DEFAULT 'sh',
+  created_by_name VARCHAR(120) NOT NULL DEFAULT '',
   turn_member_name VARCHAR(120) NULL,
   next_member_name VARCHAR(120) NULL,
   cycle_no INT UNSIGNED NOT NULL DEFAULT 0,

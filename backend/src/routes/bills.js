@@ -56,9 +56,9 @@ router.post('/', requireAuth, async (req, res, next) => {
     const turn = billType === 'ind' ? shares[0] : null;
     const now = Date.now();
     const [ins] = await conn.query(
-      `INSERT INTO bills (room_id, title, amount, bill_type, turn_member_name, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [req.auth.roomId, title, amount, billType, turn, now]
+      `INSERT INTO bills (room_id, title, amount, bill_type, created_by_name, turn_member_name, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [req.auth.roomId, title, amount, billType, req.auth.memberName, turn, now]
     );
     for (const [sequenceOrder, mName] of shares.entries()) {
       await conn.query('INSERT INTO bill_shares (bill_id, member_name, paid_at, sequence_order) VALUES (?, ?, NULL, ?)', [

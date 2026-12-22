@@ -98,7 +98,7 @@ export async function getBillsSnapshot(conn, roomId) {
     bills: bills.map(bill => {
       const share = byBill.get(bill.id) || { members: [], paid: {} };
       return { id: bill.id, t: bill.title, a: Number(bill.amount), d: Number(bill.created_at), type: bill.bill_type,
-        sh: share.members, paidShares: share.paid, turn: bill.turn_member_name || undefined,
+        sh: share.members, paidShares: share.paid, by: bill.created_by_name || '', turn: bill.turn_member_name || undefined,
         next: bill.next_member_name || undefined,
         paid: bill.paid_by ? { by: bill.paid_by, t: Number(bill.paid_at) } : null,
         last: bill.last_by ? { by: bill.last_by, t: Number(bill.last_at) } : null };
@@ -278,6 +278,7 @@ export async function hydrateRoom(conn, roomId) {
       a: Number(b.amount),
       d: Number(b.created_at),
       type: b.bill_type,
+      by: b.created_by_name || '',
       sh: shareMap.get(b.id) || [],
       paidShares: sharePaidMap.get(b.id) || {},
       turn: b.turn_member_name || undefined,
