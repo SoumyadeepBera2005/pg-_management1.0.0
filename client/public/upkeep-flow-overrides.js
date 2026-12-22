@@ -138,10 +138,35 @@
         paid, last: bill.last || null, by: 'Community', at: Number(bill.d || Date.now()), round: 0,
       };
     });
-    const history = (state.billPayments || []).map(item => ({
+    const individualHistory = (state.billPayments || []).filter(item => item.type === 'ind').map(item => ({
       id: String(item.id), name: item.t, type: item.type, amount: Number(item.a),
       who: item.by || 'Member', at: Number(item.ts || Date.now()),
     }));
+    const sharedGroups = new Map();
+    const billsById = new Map((state.bills || []).map(bill => [String(bill.id), bill]));
+    (state.billPayments || []).filter(item => item.type === 'sh' && item.billId != null).forEach(item => {
+      const billId = String(item.billId);
+      const cycleNo = Number(item.cycleNo || 0);
+      const key = `${billId}:${cycleNo}`;
+      const bill = billsById.get(billId);
+      const memberNames = bill?.sh?.length ? bill.sh : (item.who || []);
+      const memberPhones = memberNames.map(name => phoneForName(name, members)).filter(Boolean);
+      let group = sharedGroups.get(key);
+      if (!group) {
+        group = {
+          id: `shared-${billId}-${cycleNo}`, billId, cycleNo, historyKind: 'shared-bill',
+          name: item.t, total: Number(bill?.a || (Number(item.a) * Math.max(1, memberPhones.length))),
+          members: memberPhones, names: namesByPhone, paid: {}, at: Number(item.ts || Date.now()),
+        };
+        sharedGroups.set(key, group);
+      }
+      (item.who || [item.by]).forEach(name => {
+        const phone = phoneForName(name, members);
+        if (phone) group.paid[phone] = Number(item.ts || Date.now());
+      });
+      group.at = Math.max(group.at, Number(item.ts || Date.now()));
+    });
+    const history = [...individualHistory, ...sharedGroups.values()].sort((a, b) => a.at - b.at);
     const storageKey = `upkeep_bills_${communityKey()}`;
     const nextValue = JSON.stringify({ bills, history });
     const previousValue = syncedBillData ? JSON.stringify(syncedBillData) : localStorage.getItem(storageKey);
@@ -392,9 +417,9 @@
             const details = (item.members || []).map(phone => {
               const paidAt = item.paid?.[phone];
               const time = paidAt ? new Date(Number(paidAt)).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
-              return `<div class="bs-line"><span>${escapeHtml(item.names?.[phone] || 'Member')}</span><b>${paidAt ? `${String.fromCharCode(9989)} ${time}` : 'Not paid'}</b></div>`;
+              return `<div class="bs-line"><span>${escapeHtml(item.names?.[phone] || 'Member')}</span><b class="${paidAt ? 'bill-paid-status' : 'bill-pending-status'}">${paidAt ? `${String.fromCharCode(9989)} ${time}` : 'Pending'}</b></div>`;
             }).join('');
-            return `<div class="bs-card"><button class="bs-row" data-upkeep-toggle-history-bill="${attr(String(item.id))}" aria-expanded="${expanded}" aria-controls="history-bill-detail-${attr(String(item.id))}"><span><b>${escapeHtml(item.name)}</b><small>Shared, ${paidMembers.length} of ${item.members.length} paid</small></span><span class="bs-amt">\u20b9${Number(item.total).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</span></button>${expanded ? `<div class="bs-more" id="history-bill-detail-${attr(String(item.id))}">${details}</div>` : ''}</div>`;
+            return `<div class="bs-card"><div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>Shared, ${paidMembers.length} of ${item.members.length} paid</small></span><span class="bs-amt">\u20b9${Number(item.total).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</span></div><div class="bs-more" id="history-bill-detail-${attr(String(item.id))}">${details}</div></div>`;
           }
           const time = new Date(item.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
           const historyKey = `payment:${item.id}`;

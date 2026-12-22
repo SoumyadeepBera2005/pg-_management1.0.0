@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS bills (
   bill_type ENUM('sh', 'ind') NOT NULL DEFAULT 'sh',
   turn_member_name VARCHAR(120) NULL,
   next_member_name VARCHAR(120) NULL,
+  cycle_no INT UNSIGNED NOT NULL DEFAULT 0,
   paid_by VARCHAR(120) NULL,
   paid_at BIGINT NULL,
   last_by VARCHAR(120) NULL,
@@ -73,13 +74,16 @@ CREATE TABLE IF NOT EXISTS bill_shares (
 CREATE TABLE IF NOT EXISTS bill_payments (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   room_id BIGINT UNSIGNED NOT NULL,
+  bill_id BIGINT UNSIGNED NULL,
+  cycle_no INT UNSIGNED NOT NULL DEFAULT 0,
   title VARCHAR(160) NOT NULL,
   amount DECIMAL(12,2) NOT NULL,
   bill_type ENUM('sh', 'ind') NOT NULL,
   paid_by VARCHAR(120) NOT NULL,
   who_json JSON NOT NULL,
   paid_at BIGINT NOT NULL,
-  FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE
+  FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
+  FOREIGN KEY (bill_id) REFERENCES bills(id) ON DELETE SET NULL
 ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS chores (

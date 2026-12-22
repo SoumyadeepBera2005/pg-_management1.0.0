@@ -79,7 +79,14 @@ export async function getBillsSnapshot(conn, roomId) {
      JOIN bills b ON b.id = bs.bill_id WHERE b.room_id = ?
      ORDER BY bs.bill_id ASC, bs.sequence_order ASC, bs.member_name ASC`, [roomId]
   );
-  const [payments] = await conn.query('SELECT * FROM bill_payments WHERE room_id = ? ORDER BY paid_at ASC, id ASC', [roomId]);
+  const [payments] = await conn.query(
+    `SELECT p.*, COALESCE(p.bill_id, (
+       SELECT b.id FROM bills b
+       WHERE b.room_id = p.room_id AND b.title = p.title AND b.bill_type = p.bill_type
+       ORDER BY b.id DESC LIMIT 1
+     )) AS related_bill_id
+     FROM bill_payments p WHERE p.room_id = ? ORDER BY p.paid_at ASC, p.id ASC`, [roomId]
+  );
   const byBill = new Map();
   for (const share of shares) {
     if (!byBill.has(share.bill_id)) byBill.set(share.bill_id, { members: [], paid: {} });
@@ -96,7 +103,8 @@ export async function getBillsSnapshot(conn, roomId) {
         paid: bill.paid_by ? { by: bill.paid_by, t: Number(bill.paid_at) } : null,
         last: bill.last_by ? { by: bill.last_by, t: Number(bill.last_at) } : null };
     }),
-    billPayments: payments.map(payment => ({ id: payment.id, t: payment.title, a: Number(payment.amount),
+    billPayments: payments.map(payment => ({ id: payment.id, billId: payment.related_bill_id || null,
+      cycleNo: Number(payment.cycle_no || 0), t: payment.title, a: Number(payment.amount),
       type: payment.bill_type, by: payment.paid_by, who: parseJson(payment.who_json, []), ts: Number(payment.paid_at) })),
   };
 }
@@ -279,6 +287,8 @@ export async function hydrateRoom(conn, roomId) {
     })),
     billPayments: paymentRows.map((p) => ({
       id: p.id,
+      billId: p.bill_id || null,
+      cycleNo: Number(p.cycle_no || 0),
       t: p.title,
       a: Number(p.amount),
       type: p.bill_type,

@@ -250,9 +250,9 @@ router.post('/:id/pay', requireAuth, async (req, res, next) => {
       const nextMember = nextOf(shares, me);
       const nextNextMember = nextOf(shares, nextMember);
       await conn.query(
-        `INSERT INTO bill_payments (room_id, title, amount, bill_type, paid_by, who_json, paid_at)
-         VALUES (?, ?, ?, 'ind', ?, ?, ?)`,
-        [req.auth.roomId, bill.title, Number(bill.amount), me, JSON.stringify([me]), ts]
+        `INSERT INTO bill_payments (room_id, bill_id, cycle_no, title, amount, bill_type, paid_by, who_json, paid_at)
+         VALUES (?, ?, ?, ?, ?, 'ind', ?, ?, ?)`,
+        [req.auth.roomId, billId, Number(bill.cycle_no || 0), bill.title, Number(bill.amount), me, JSON.stringify([me]), ts]
       );
       await conn.query('UPDATE bill_shares SET paid_at = NULL WHERE bill_id = ?', [billId]);
       await conn.query(
@@ -273,9 +273,9 @@ router.post('/:id/pay', requireAuth, async (req, res, next) => {
     await conn.query('UPDATE bill_shares SET paid_at = ? WHERE bill_id = ? AND member_name = ?', [ts, billId, me]);
     const paymentAmount = isInd ? Number(bill.amount) : Number(bill.amount) / Math.max(1, shares.length);
     await conn.query(
-      `INSERT INTO bill_payments (room_id, title, amount, bill_type, paid_by, who_json, paid_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [req.auth.roomId, bill.title, paymentAmount, bill.bill_type, me, JSON.stringify([me]), ts]
+      `INSERT INTO bill_payments (room_id, bill_id, cycle_no, title, amount, bill_type, paid_by, who_json, paid_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [req.auth.roomId, billId, Number(bill.cycle_no || 0), bill.title, paymentAmount, bill.bill_type, me, JSON.stringify([me]), ts]
     );
     const allPaid = shareRows.every((share) => share.member_name === me || share.paid_at != null);
     if (allPaid) {
@@ -335,7 +335,7 @@ router.post('/:id/next-cycle', requireAuth, requireAdmin, async (req, res, next)
 
     await conn.query(
       `UPDATE bills
-       SET last_by = ?, last_at = ?, paid_by = NULL, paid_at = NULL,
+       SET last_by = ?, last_at = ?, paid_by = NULL, paid_at = NULL, cycle_no = cycle_no + 1,
            turn_member_name = ?, next_member_name = NULL
        WHERE id = ?`,
       [bill.paid_by, bill.paid_at, bill.bill_type === 'ind' ? newTurn : null, billId]

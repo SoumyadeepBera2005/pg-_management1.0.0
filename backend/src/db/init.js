@@ -27,6 +27,16 @@ export async function initDatabase() {
     );
     await conn.query(`USE \`${dbName}\``);
 
+    const sql = await fs.readFile(path.join(__dirname, 'schema.sql'), 'utf8');
+    const statements = sql
+      .split(/;\s*\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    for (const stmt of statements) {
+      await conn.query(stmt);
+    }
+
     const [ownerDetailColumns] = await conn.query(
       `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'rooms'
@@ -43,15 +53,37 @@ export async function initDatabase() {
       await conn.query('ALTER TABLE rooms ADD COLUMN owner_address TEXT NULL AFTER owner_email');
     }
 
-    const sql = await fs.readFile(path.join(__dirname, 'schema.sql'), 'utf8');
-    const statements = sql
-      .split(/;\s*\r?\n/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-    for (const stmt of statements) {
-      await conn.query(stmt);
+    const [billHistoryColumns] = await conn.query(
+      `SELECT TABLE_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND ((TABLE_NAME = 'bills' AND COLUMN_NAME = 'cycle_no')
+         OR (TABLE_NAME = 'bill_payments' AND COLUMN_NAME IN ('bill_id', 'cycle_no')))`, [dbName]
+    );
+    const existingBillHistoryColumns = new Set(billHistoryColumns.map(column => `${column.TABLE_NAME}.${column.COLUMN_NAME}`));
+    if (!existingBillHistoryColumns.has('bills.cycle_no')) {
+      await conn.query('ALTER TABLE bills ADD COLUMN cycle_no INT UNSIGNED NOT NULL DEFAULT 0 AFTER next_member_name');
     }
+    if (!existingBillHistoryColumns.has('bill_payments.bill_id')) {
+      await conn.query('ALTER TABLE bill_payments ADD COLUMN bill_id BIGINT UNSIGNED NULL AFTER room_id');
+    }
+    if (!existingBillHistoryColumns.has('bill_payments.cycle_no')) {
+      await conn.query('ALTER TABLE bill_payments ADD COLUMN cycle_no INT UNSIGNED NOT NULL DEFAULT 0 AFTER bill_id');
+    }
+    await conn.query(
+      `UPDATE bill_payments p
+       JOIN (SELECT room_id, title, bill_type, MAX(id) AS bill_id FROM bills GROUP BY room_id, title, bill_type) b
+         ON b.room_id = p.room_id AND b.title = p.title AND b.bill_type = p.bill_type
+       SET p.bill_id = b.bill_id
+       WHERE p.bill_id IS NULL`
+    );
+    const [billPaymentBillConstraints] = await conn.query(
+      `SELECT CONSTRAINT_NAME FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'bill_payments'
+         AND COLUMN_NAME = 'bill_id' AND REFERENCED_TABLE_NAME = 'bills'`, [dbName]
+    );
+    if (!billPaymentBillConstraints.length) {
+      await conn.query('ALTER TABLE bill_payments ADD CONSTRAINT fk_bill_payments_bill FOREIGN KEY (bill_id) REFERENCES bills(id) ON DELETE SET NULL');
+    }
+
 
     const [mealFlowColumns] = await conn.query(
       `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
