@@ -8,7 +8,7 @@ dotenv.config();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-async function init() {
+export async function initDatabase() {
   const dbName = process.env.DB_NAME || 'prent_db';
   const ssl = process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : undefined;
   const conn = await mysql.createConnection({
@@ -180,7 +180,9 @@ async function init() {
   }
 }
 
-init().catch((err) => {
-  console.error('Failed to initialize database:', err);
-  process.exit(1);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  initDatabase().catch((err) => {
+    console.error('Failed to initialize database:', err);
+    process.exit(1);
+  });
+}

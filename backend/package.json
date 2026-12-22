@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "node --watch src/server.js",
+    "prestart": "npm run db:init",
     "start": "node src/server.js",
     "db:init": "node src/db/init.js"
   },

@@ -132,6 +132,45 @@ CREATE TABLE IF NOT EXISTS meal_days (
   FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE
 ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS meal_flow_state (
+  room_id BIGINT UNSIGNED PRIMARY KEY,
+  sequence_json JSON NOT NULL,
+  turn_index INT UNSIGNED NOT NULL DEFAULT 0,
+  phase ENUM('meal', 'bazaar') NOT NULL DEFAULT 'meal',
+  bazaar_owner_id BIGINT UNSIGNED NULL,
+  handover_by_member_id BIGINT UNSIGNED NULL,
+  handover_to_member_id BIGINT UNSIGNED NULL,
+  FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
+  FOREIGN KEY (bazaar_owner_id) REFERENCES members(id) ON DELETE SET NULL,
+  FOREIGN KEY (handover_by_member_id) REFERENCES members(id) ON DELETE SET NULL,
+  FOREIGN KEY (handover_to_member_id) REFERENCES members(id) ON DELETE SET NULL
+) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS meal_entries (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  room_id BIGINT UNSIGNED NOT NULL,
+  member_id BIGINT UNSIGNED NOT NULL,
+  member_name VARCHAR(120) NOT NULL,
+  meal_slot ENUM('Lunch', 'Dinner') NOT NULL,
+  member_count INT UNSIGNED NOT NULL,
+  menu TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
+  FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS bazaar_history (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  room_id BIGINT UNSIGNED NOT NULL,
+  member_id BIGINT UNSIGNED NOT NULL,
+  member_name VARCHAR(120) NOT NULL,
+  items_json JSON NOT NULL,
+  total DECIMAL(12,2) NOT NULL,
+  completed_at BIGINT NOT NULL,
+  FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
+  FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS bazaar_items (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   meal_day_id BIGINT UNSIGNED NOT NULL,

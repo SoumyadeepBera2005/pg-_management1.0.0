@@ -6,6 +6,114 @@ import { todayKey } from '../utils/schedule.js';
 
 const router = Router();
 
+async function ensureMealFlow(conn, roomId) {
+  const [rows] = await conn.query('SELECT sequence_json FROM meal_flow_state WHERE room_id = ? LIMIT 1', [roomId]);
+  if (rows.length) return;
+  const [members] = await conn.query('SELECT id, name FROM members WHERE room_id = ? ORDER BY schedule_order, id', [roomId]);
+  await conn.query('INSERT INTO meal_flow_state (room_id, sequence_json) VALUES (?, ?)', [roomId, JSON.stringify(members.map(m => ({ id: Number(m.id), name: m.name })))]);
+}
+
+router.get('/flow', requireAuth, async (req, res, next) => {
+  let conn;
+  try {
+    conn = await pool.getConnection();
+    await ensureMealFlow(conn, req.auth.roomId);
+    const [[state]] = await conn.query('SELECT * FROM meal_flow_state WHERE room_id = ?', [req.auth.roomId]);
+    const [members] = await conn.query('SELECT id, name FROM members WHERE room_id = ? ORDER BY schedule_order, id', [req.auth.roomId]);
+    const [mealRows] = await conn.query('SELECT id, member_name AS memberName, meal_slot AS slot, member_count AS count, menu, created_at AS createdAt FROM meal_entries WHERE room_id = ? ORDER BY created_at DESC, id DESC', [req.auth.roomId]);
+    const [bazaarRows] = await conn.query('SELECT id, member_name AS memberName, items_json AS items, total, completed_at AS completedAt FROM bazaar_history WHERE room_id = ? ORDER BY completed_at DESC, id DESC', [req.auth.roomId]);
+    const parse = value => typeof value === 'object' && value !== null ? value : JSON.parse(value || '[]');
+    res.json({ sequence: parse(state.sequence_json), turnIndex: Number(state.turn_index), phase: state.phase,
+      ownerId: state.bazaar_owner_id ? Number(state.bazaar_owner_id) : null,
+      handoverById: state.handover_by_member_id ? Number(state.handover_by_member_id) : null,
+      handoverToId: state.handover_to_member_id ? Number(state.handover_to_member_id) : null,
+      members, mealHistory: mealRows, bazaarHistory: bazaarRows.map(row => ({ ...row, items: parse(row.items), total: Number(row.total) })) });
+  } catch (err) { next(err); } finally { if (conn) conn.release(); }
+});
+
+router.put('/flow/sequence', requireAuth, async (req, res, next) => {
+  try {
+    const sequence = Array.isArray(req.body?.sequence) ? req.body.sequence.map(Number) : [];
+    const [members] = await pool.query('SELECT id FROM members WHERE room_id = ?', [req.auth.roomId]);
+    const valid = new Set(members.map(m => Number(m.id)));
+    if (!sequence.length || new Set(sequence).size !== sequence.length || sequence.some(id => !valid.has(id))) return res.status(400).json({ error: 'Choose every current member once in the turn order.' });
+    const conn = await pool.getConnection();
+    try {
+      await ensureMealFlow(conn, req.auth.roomId);
+      const namesById = new Map(members.map(m => [Number(m.id), '']));
+      const [nameRows] = await conn.query('SELECT id, name FROM members WHERE room_id = ?', [req.auth.roomId]);
+      nameRows.forEach(m => namesById.set(Number(m.id), m.name));
+      const names = sequence.map(id => ({ id, name: namesById.get(id) }));
+      await conn.query('UPDATE meal_flow_state SET sequence_json = ?, turn_index = turn_index % ? WHERE room_id = ?', [JSON.stringify(names), names.length, req.auth.roomId]);
+      res.json({ ok: true });
+    } finally { conn.release(); }
+  } catch (err) { next(err); }
+});
+
+router.post('/flow/meal', requireAuth, async (req, res, next) => {
+  const slot = req.body?.slot === 'Dinner' ? 'Dinner' : req.body?.slot === 'Lunch' ? 'Lunch' : '';
+  const count = Number(req.body?.count);
+  const menu = String(req.body?.menu || '').trim();
+  if (!slot || !Number.isInteger(count) || count < 0 || !menu) return res.status(400).json({ error: 'Choose Lunch or Dinner and enter the number of members and menu.' });
+  let conn;
+  try {
+    conn = await pool.getConnection(); await conn.beginTransaction(); await ensureMealFlow(conn, req.auth.roomId);
+    const [[state]] = await conn.query('SELECT * FROM meal_flow_state WHERE room_id = ? FOR UPDATE', [req.auth.roomId]);
+    const seq = typeof state.sequence_json === 'object' ? state.sequence_json : JSON.parse(state.sequence_json);
+    const current = seq[Number(state.turn_index) % seq.length];
+    if (state.phase !== 'meal' || Number(current?.id) !== Number(req.auth.memberId)) { await conn.rollback(); return res.status(403).json({ error: `It is ${current?.name || 'another member'}'s meal turn.` }); }
+    const at = Date.now();
+    await conn.query('INSERT INTO meal_entries (room_id, member_id, member_name, meal_slot, member_count, menu, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [req.auth.roomId, req.auth.memberId, req.auth.memberName, slot, count, menu, at]);
+    await conn.query('UPDATE meal_flow_state SET phase = \'bazaar\', bazaar_owner_id = ?, handover_by_member_id = NULL, handover_to_member_id = NULL WHERE room_id = ?', [req.auth.memberId, req.auth.roomId]);
+    await addNotification(conn, req.auth.roomId, `${req.auth.memberName} added ${slot.toLowerCase()} meal`, [req.auth.memberName]);
+    await conn.commit(); res.status(201).json({ ok: true, phase: 'bazaar' });
+  } catch (err) { if (conn) await conn.rollback().catch(() => {}); next(err); } finally { if (conn) conn.release(); }
+});
+
+router.post('/flow/handover', requireAuth, async (req, res, next) => {
+  const targetId = Number(req.body?.memberId);
+  let conn;
+  try {
+    conn = await pool.getConnection(); await conn.beginTransaction(); await ensureMealFlow(conn, req.auth.roomId);
+    const [[state]] = await conn.query('SELECT * FROM meal_flow_state WHERE room_id = ? FOR UPDATE', [req.auth.roomId]);
+    if (state.phase !== 'bazaar' || Number(state.bazaar_owner_id) !== Number(req.auth.memberId) || !targetId || targetId === Number(req.auth.memberId)) { await conn.rollback(); return res.status(403).json({ error: 'This bazaar is not assigned to you or the selected member is invalid.' }); }
+    const [targets] = await conn.query('SELECT id FROM members WHERE id = ? AND room_id = ?', [targetId, req.auth.roomId]);
+    if (!targets.length) { await conn.rollback(); return res.status(404).json({ error: 'Member not found.' }); }
+    await conn.query('UPDATE meal_flow_state SET handover_by_member_id = ?, handover_to_member_id = ? WHERE room_id = ?', [req.auth.memberId, targetId, req.auth.roomId]);
+    await addNotification(conn, req.auth.roomId, `${req.auth.memberName} handed over today's bazaar`, [String(req.body.memberName || '')]);
+    await conn.commit(); res.json({ ok: true });
+  } catch (err) { if (conn) await conn.rollback().catch(() => {}); next(err); } finally { if (conn) conn.release(); }
+});
+
+router.post('/flow/accept', requireAuth, async (req, res, next) => {
+  try {
+    const [result] = await pool.query('UPDATE meal_flow_state SET bazaar_owner_id = ?, handover_by_member_id = NULL, handover_to_member_id = NULL WHERE room_id = ? AND phase = \'bazaar\' AND handover_to_member_id = ?', [req.auth.memberId, req.auth.roomId, req.auth.memberId]);
+    if (!result.affectedRows) return res.status(403).json({ error: 'No bazaar handover is waiting for you.' });
+    res.json({ ok: true });
+  } catch (err) { next(err); }
+});
+
+router.post('/flow/complete', requireAuth, async (req, res, next) => {
+  let conn;
+  try {
+    conn = await pool.getConnection(); await conn.beginTransaction();
+    const [[state]] = await conn.query('SELECT * FROM meal_flow_state WHERE room_id = ? FOR UPDATE', [req.auth.roomId]);
+    if (!state || state.phase !== 'bazaar' || Number(state.bazaar_owner_id) !== Number(req.auth.memberId)) { await conn.rollback(); return res.status(403).json({ error: 'This bazaar is not assigned to you.' }); }
+    const dateStr = todayKey();
+    const [days] = await conn.query('SELECT id FROM meal_days WHERE room_id = ? AND meal_date = ?', [req.auth.roomId, dateStr]);
+    if (!days.length) { await conn.rollback(); return res.status(400).json({ error: 'Add at least one bazaar item first.' }); }
+    const [items] = await conn.query('SELECT name, category, amount, unit, price FROM bazaar_items WHERE meal_day_id = ? ORDER BY sort_order, id', [days[0].id]);
+    if (!items.length) { await conn.rollback(); return res.status(400).json({ error: 'Add at least one bazaar item first.' }); }
+    const total = items.reduce((sum, item) => sum + Number(item.price), 0); const at = Date.now();
+    await conn.query('INSERT INTO bazaar_history (room_id, member_id, member_name, items_json, total, completed_at) VALUES (?, ?, ?, ?, ?, ?)', [req.auth.roomId, req.auth.memberId, req.auth.memberName, JSON.stringify(items), total, at]);
+    await conn.query('DELETE FROM bazaar_items WHERE meal_day_id = ?', [days[0].id]);
+    const seq = typeof state.sequence_json === 'object' ? state.sequence_json : JSON.parse(state.sequence_json);
+    const nextIndex = (Number(state.turn_index) + 1) % Math.max(1, seq.length);
+    await conn.query('UPDATE meal_flow_state SET turn_index = ?, phase = \'meal\', bazaar_owner_id = NULL, handover_by_member_id = NULL, handover_to_member_id = NULL WHERE room_id = ?', [nextIndex, req.auth.roomId]);
+    await conn.commit(); res.json({ ok: true, next: seq[nextIndex]?.name || '' });
+  } catch (err) { if (conn) await conn.rollback().catch(() => {}); next(err); } finally { if (conn) conn.release(); }
+});
+
 async function ensureMealDayRow(conn, roomId, dateStr) {
   const [rows] = await conn.query(
     'SELECT id FROM meal_days WHERE room_id = ? AND meal_date = ? LIMIT 1',
@@ -113,6 +221,11 @@ router.post('/:date/bazaar/items', requireAuth, async (req, res, next) => {
   let conn;
   try {
     conn = await pool.getConnection();
+    await ensureMealFlow(conn, req.auth.roomId);
+    const [[flow]] = await conn.query('SELECT phase, bazaar_owner_id FROM meal_flow_state WHERE room_id = ?', [req.auth.roomId]);
+    if (flow.phase !== 'bazaar' || Number(flow.bazaar_owner_id) !== Number(req.auth.memberId)) {
+      return res.status(403).json({ error: 'Only the member assigned to today’s Bazaar can add items.' });
+    }
     const mealDayId = await ensureMealDayRow(conn, req.auth.roomId, dateStr);
     const [maxRows] = await conn.query(
       'SELECT COALESCE(MAX(sort_order), -1) AS max_order FROM bazaar_items WHERE meal_day_id = ?',
@@ -131,6 +244,30 @@ router.post('/:date/bazaar/items', requireAuth, async (req, res, next) => {
   } finally {
     if (conn) conn.release();
   }
+});
+
+router.patch('/:date/bazaar/items/:itemId', requireAuth, async (req, res, next) => {
+  const name = String(req.body?.name || '').trim(); const amount = Number(req.body?.amount); const price = Number(req.body?.price);
+  if (!name || !(amount > 0) || !(price >= 0)) return res.status(400).json({ error: 'Enter item, amount and price.' });
+  let conn;
+  try {
+    conn = await pool.getConnection(); await ensureMealFlow(conn, req.auth.roomId);
+    const [[flow]] = await conn.query('SELECT phase, bazaar_owner_id FROM meal_flow_state WHERE room_id = ?', [req.auth.roomId]);
+    if (flow.phase !== 'bazaar' || Number(flow.bazaar_owner_id) !== Number(req.auth.memberId)) return res.status(403).json({ error: 'Only the Bazaar owner can edit this list.' });
+    await conn.query(`UPDATE bazaar_items bi JOIN meal_days md ON md.id = bi.meal_day_id SET bi.name = ?, bi.amount = ?, bi.unit = ?, bi.price = ? WHERE bi.id = ? AND md.room_id = ? AND md.meal_date = ?`, [name, amount, String(req.body?.unit || 'kg'), price, Number(req.params.itemId), req.auth.roomId, String(req.params.date).slice(0, 10)]);
+    return res.json({ mealDay: await getMealDay(conn, req.auth.roomId, String(req.params.date).slice(0, 10)) });
+  } catch (err) { next(err); } finally { if (conn) conn.release(); }
+});
+
+router.delete('/:date/bazaar/items/:itemId', requireAuth, async (req, res, next) => {
+  let conn;
+  try {
+    conn = await pool.getConnection(); await ensureMealFlow(conn, req.auth.roomId);
+    const [[flow]] = await conn.query('SELECT phase, bazaar_owner_id FROM meal_flow_state WHERE room_id = ?', [req.auth.roomId]);
+    if (flow.phase !== 'bazaar' || Number(flow.bazaar_owner_id) !== Number(req.auth.memberId)) return res.status(403).json({ error: 'Only the Bazaar owner can edit this list.' });
+    await conn.query(`DELETE bi FROM bazaar_items bi JOIN meal_days md ON md.id = bi.meal_day_id WHERE bi.id = ? AND md.room_id = ? AND md.meal_date = ?`, [Number(req.params.itemId), req.auth.roomId, String(req.params.date).slice(0, 10)]);
+    return res.json({ mealDay: await getMealDay(conn, req.auth.roomId, String(req.params.date).slice(0, 10)) });
+  } catch (err) { next(err); } finally { if (conn) conn.release(); }
 });
 
 router.post('/:date/bazaar/submit', requireAuth, async (req, res, next) => {
