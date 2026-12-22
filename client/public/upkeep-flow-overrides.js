@@ -2035,6 +2035,23 @@
   };
   $('chatBubble').addEventListener('click', syncChatPresentation);
   $('closeChat').addEventListener('click', () => document.documentElement.classList.remove('chat-open'));
+  const updateTopbarScrollState = () => {
+    const topbar = $('homeTopbar');
+    if (!topbar) return;
+    const homeVisible = $('homePage')?.style.display !== 'none';
+    const hero = homeVisible ? $('homePage')?.querySelector('.home-hero') : null;
+    const passedHero = !homeVisible || !hero || hero.getBoundingClientRect().bottom <= topbar.getBoundingClientRect().bottom;
+    topbar.classList.toggle('is-scrolled', passedHero);
+  };
+  $('homePage')?.addEventListener('scroll', updateTopbarScrollState, { passive: true });
+  $('contentPage')?.addEventListener('scroll', updateTopbarScrollState, { passive: true });
+  window.addEventListener('scroll', updateTopbarScrollState, { passive: true });
+  window.addEventListener('resize', updateTopbarScrollState, { passive: true });
+  const topbarHomeObserver = new MutationObserver(updateTopbarScrollState);
+  if ($('homePage')) topbarHomeObserver.observe($('homePage'), { childList: true, subtree: true });
+  const topbarPageObserver = new MutationObserver(updateTopbarScrollState);
+  if ($('contentPage')) topbarPageObserver.observe($('contentPage'), { attributes: true, attributeFilter: ['style'] });
+  updateTopbarScrollState();
   // Mobile browsers may throttle timers after the app is backgrounded. Resume
   // the live room feed as soon as this page becomes active again.
   window.addEventListener('focus', () => { if (apiToken()) beginChatPolling(); });
