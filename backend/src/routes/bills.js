@@ -67,7 +67,7 @@ router.post('/', requireAuth, async (req, res, next) => {
         sequenceOrder,
       ]);
     }
-    await addNotification(conn, req.auth.roomId, `New bill: ${title} â€“ ${formatMoney(amount)}`);
+    await addNotification(conn, req.auth.roomId, `New bill: ${title} – ${formatMoney(amount)}`, shares);
     await conn.commit();
 
     const notice = {
@@ -75,11 +75,7 @@ router.post('/', requireAuth, async (req, res, next) => {
       body: `${title} - ${formatMoney(amount)}`,
       url: '/?page=bills',
     };
-    if (billType === 'ind') {
-      sendPushToMember(conn, req.auth.roomId, turn, notice).catch(() => {});
-    } else {
-      sendPushToRoom(conn, req.auth.roomId, notice).catch(() => {});
-    }
+    for (const member of shares) sendPushToMember(conn, req.auth.roomId, member, notice).catch(() => {});
 
     return res.status(201).json(await getBillsSnapshot(conn, req.auth.roomId));
   } catch (err) {

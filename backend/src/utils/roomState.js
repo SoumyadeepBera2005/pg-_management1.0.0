@@ -10,11 +10,15 @@ function parseJson(val, fallback) {
   }
 }
 
-export async function addNotification(conn, roomId, message) {
-  await conn.query(
-    'INSERT INTO notifications (room_id, message) VALUES (?, ?)',
-    [roomId, String(message).slice(0, 255)]
-  );
+export async function addNotification(conn, roomId, message, targetNames = null) {
+  const names = targetNames == null ? [null] : [...new Set((Array.isArray(targetNames) ? targetNames : [targetNames]).filter(Boolean))];
+  if (!names.length) return;
+  for (const name of names) {
+    const [members] = name ? await conn.query('SELECT id FROM members WHERE room_id = ? AND LOWER(name) = LOWER(?) LIMIT 1', [roomId, name]) : [[]];
+    if (name && !members.length) continue;
+    await conn.query('INSERT INTO notifications (room_id, member_id, message) VALUES (?, ?, ?)',
+      [roomId, members[0]?.id || null, String(message).slice(0, 255)]);
+  }
 }
 
 export async function getMealDay(conn, roomId, dateStr = todayKey()) {

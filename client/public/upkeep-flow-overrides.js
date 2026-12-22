@@ -334,20 +334,14 @@
     }
     const entries = isBills
       ? historyView ? (() => {
-          const sharedBills = (data.bills || []).filter(bill => bill.type === 'shared' && Object.keys(bill.paid || {}).length)
-            .map(bill => ({ ...bill, historyKind: 'shared-bill', at: Math.max(...Object.values(bill.paid).map(Number)) }));
-          const currentPayments = new Set(sharedBills.flatMap(bill => Object.entries(bill.paid || {})
-            .map(([phone, at]) => `${bill.name}\u0000${bill.names?.[phone] || 'Member'}\u0000${Number(at)}`)));
-          const payments = (data.history || []).filter(payment => payment.type !== 'sh' ||
-            !currentPayments.has(`${payment.name}\u0000${payment.who}\u0000${Number(payment.at)}`));
-          return [...payments, ...sharedBills].sort((a, b) => a.at - b.at);
+          return (data.history || []).filter(payment => payment.who === currentUser.name).sort((a, b) => a.at - b.at);
         })()
         : allBillsView ? (data.bills || [])
           : (data.bills || []).filter(bill => (bill.members || []).includes(currentUser.phone) &&
             (bill.type === 'individual'
               ? bill.members[bill.turn] === currentUser.phone
               : !bill.paid?.[currentUser.phone]))
-      : taskHistoryView ? data.history || []
+      : taskHistoryView ? (data.history || []).filter(item => String(item.who || '').split(', ').includes(currentUser.name))
         : allTasksView ? data.tasks || []
           : (data.tasks || []).filter(task => !task.handoverStatus && task.seq?.length && task.seq[Number(task.turn) || 0] === currentUser.phone);
     const list = entries.slice().reverse().map(item => {
@@ -669,6 +663,18 @@
     return originalOpenPage(page);
   };
   goHome = goToPreviousPage;
+
+  renderSupport = function () {
+    const members = communityMembers().slice().sort((a, b) => Number(b.role === 'Admin') - Number(a.role === 'Admin'));
+    const rows = members.map(member => {
+      const contact = String(member.profile?.contact || member.phone || '').replace(/\D/g, '');
+      const whatsapp = String(member.profile?.whatsapp || member.phone || '').replace(/\D/g, '');
+      const phoneLink = contact ? `<a class="contact-link" href="tel:${attr(contact)}">Call</a>` : '';
+      const whatsappLink = whatsapp ? `<a class="contact-link" href="https://wa.me/91${attr(whatsapp)}" target="_blank" rel="noopener">WhatsApp</a>` : '';
+      return `<div class="member"><div class="member-info"><div class="member-name">${escapeHtml(member.name)}</div><div class="member-meta">${member.role === 'Admin' ? 'Admin' : 'Member'}${contact ? ` · ${escapeHtml(contact)}` : ''}</div></div>${phoneLink}${whatsappLink}</div>`;
+    }).join('');
+    pageShell('Help and Support', '', `<div class="card"><h3 class="card-title">Contact numbers</h3><div class="member-list">${rows || '<div class="empty-note">No contact numbers available.</div>'}</div></div>`);
+  };
 
   renderFeaturePage = function (page) {
     if (page === 'bill') {

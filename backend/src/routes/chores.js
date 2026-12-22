@@ -2,7 +2,7 @@ import { Router } from 'express';
 import pool from '../config/db.js';
 import { requireAuth } from '../middleware/auth.js';
 import { addNotification, getChoresSnapshot } from '../utils/roomState.js';
-import { sendPushToMember, sendPushToRoom } from '../utils/push.js';
+import { sendPushToMember } from '../utils/push.js';
 import { nextOf } from '../utils/schedule.js';
 
 const router = Router();
@@ -53,10 +53,10 @@ router.post('/', requireAuth, async (req, res, next) => {
     for (const mName of members) {
       await conn.query('INSERT INTO chore_members (chore_id, member_name, sequence_order) VALUES (?, ?, ?)', [ins.insertId, mName, members.indexOf(mName)]);
     }
-    await addNotification(conn, req.auth.roomId, `New task: ${name}`);
+    await addNotification(conn, req.auth.roomId, `New task: ${name}`, members);
     await conn.commit();
 
-    sendPushToRoom(conn, req.auth.roomId, {
+    for (const member of members) sendPushToMember(conn, req.auth.roomId, member, {
       title: 'UpKeep – New Task Added',
       body: `${name}${choreType === 'ind' && turn ? ` · Turn: ${turn}` : ''}`,
       url: `/chores?choreId=${ins.insertId}`,

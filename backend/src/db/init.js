@@ -37,6 +37,15 @@ async function init() {
       await conn.query(stmt);
     }
 
+    const [notificationMemberCols] = await conn.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'notifications' AND COLUMN_NAME = 'member_id'`, [dbName]
+    );
+    if (!notificationMemberCols.length) {
+      await conn.query('ALTER TABLE notifications ADD COLUMN member_id BIGINT UNSIGNED NULL');
+      await conn.query('ALTER TABLE notifications ADD CONSTRAINT fk_notifications_member FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE');
+    }
+
     const [cols] = await conn.query(
       `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'bill_shares' AND COLUMN_NAME = 'paid_at'`,
