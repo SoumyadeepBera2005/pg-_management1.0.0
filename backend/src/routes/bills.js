@@ -24,7 +24,7 @@ router.get('/', requireAuth, async (req, res, next) => {
   }
 });
 
-router.post('/', requireAuth, requireAdmin, async (req, res, next) => {
+router.post('/', requireAuth, async (req, res, next) => {
   const title = String(req.body?.title || '').trim();
   const amount = Number(req.body?.amount);
   const billType = req.body?.type === 'ind' ? 'ind' : 'sh';

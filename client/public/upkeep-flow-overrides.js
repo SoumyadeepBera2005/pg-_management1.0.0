@@ -182,15 +182,17 @@
     const [billState, taskState] = await Promise.all([billResponse.json(), taskResponse.json()]);
     const billsChanged = applyBillsState(billState);
     const tasksChanged = applyTasksState(taskState);
-    const heading = $('contentPage')?.querySelector('h1')?.textContent;
+    const workspace = $('contentPage');
+    const isWorkspaceVisible = workspace?.style.display !== 'none' && $('homePage')?.style.display === 'none';
+    const heading = isWorkspaceVisible ? workspace.querySelector('h1')?.textContent : '';
     if (billsChanged && heading === 'Your Bills') renderFeaturePage('bills');
     if (billsChanged && heading === 'Bills History') renderSharedList('bills', 'history');
     if (tasksChanged && heading === 'Your Task') renderFeaturePage('mytasks');
-    if (billsChanged && heading === 'Bill Sharing' && $('contentPage')?.querySelector('[data-tab="all"].on')) {
-      $('contentPage').querySelector('[data-tab="all"]')?.click();
+    if (billsChanged && heading === 'Bill Sharing' && workspace?.querySelector('[data-tab="all"].on')) {
+      workspace.querySelector('[data-tab="all"]')?.click();
     }
-    if (tasksChanged && heading === 'Task Manage' && $('contentPage')?.querySelector('[data-tab="all"].on')) {
-      $('contentPage').querySelector('[data-tab="all"]')?.click();
+    if (tasksChanged && heading === 'Task Manage' && workspace?.querySelector('[data-tab="all"].on')) {
+      workspace.querySelector('[data-tab="all"]')?.click();
     }
   }
 
@@ -290,7 +292,7 @@
     const empty = historyView ? 'Paid bill history will appear here with dates.'
       : isBills ? allBillsView ? 'No bills have been added yet.' : 'No bills in this PG / Mess yet.'
         : 'No tasks in this PG / Mess yet.';
-    workspace.innerHTML = `<div class="bs"><div class="bs-bar"><button class="bs-back" id="sharedListBack">\u2190</button><h1>${title}</h1>${isBills && currentUser.role === 'Admin' && !historyView ? '<button class="secondary" data-upkeep-add-bill>Add Bill</button>' : ''}${isBills && !historyView && !allBillsView ? '<button class="secondary" data-upkeep-bill-history>History</button>' : ''}</div>${tabs}${list || `<div class="empty-note">${empty}</div>`}</div>`;
+    workspace.innerHTML = `<div class="bs"><div class="bs-bar"><button class="bs-back" id="sharedListBack">\u2190</button><h1>${title}</h1>${isBills && !historyView && (!allBillsView || currentUser.role === 'Admin') ? '<button class="secondary" data-upkeep-add-bill>Add Bill</button>' : ''}${isBills && !historyView && !allBillsView ? '<button class="secondary" data-upkeep-bill-history>History</button>' : ''}</div>${tabs}${list || `<div class="empty-note">${empty}</div>`}</div>`;
     $('sharedListBack').onclick = () => historyView ? renderSharedList('bills', billHistoryReturnView) : goHome();
     workspace.querySelectorAll('[data-tab]').forEach(button => button.addEventListener('click', () => {
       billHistoryReturnView = 'all';
