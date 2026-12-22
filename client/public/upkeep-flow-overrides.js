@@ -979,35 +979,57 @@
       if (button.disabled) return;
       button.disabled = true;
       button.textContent = 'Completing...';
-      try {
-        const result = await mealApi('/flow/complete', { method: 'POST' });
-        const completedAt = Number(result.completedAt || Date.now());
-        const completedEntry = {
-          id: result.id || `local-${completedAt}`,
-          memberName: currentUser.name,
-          items: todayItems.map(item => ({ name: item.name, category: item.category || '', amount: Number(item.amount), unit: item.unit, price: Number(item.price) })),
-          total,
-          nextMemberName: result.next || '',
-          completedAt,
-        };
-        mealFlow.bazaarHistory = [completedEntry, ...(mealFlow.bazaarHistory || []).filter(item => String(item.id) !== String(completedEntry.id))];
-        const sequenceLength = Math.max(1, (mealFlow.sequence || []).length);
-        mealFlow.turnIndex = (Number(mealFlow.turnIndex || 0) + 1) % sequenceLength;
-        mealFlow.phase = 'meal';
-        mealFlow.mealSlots = [];
-        mealFlow.ownerId = null;
-        mealFlow.handoverById = null;
-        mealFlow.handoverToId = null;
-        mealDayState.bazaar = { ...(mealDayState.bazaar || {}), items: [], submittedBy: '', nextMember: '', submittedAt: null };
-        mealLoadedAt = Date.now();
-        bazaarListEditing = false;
+      const completedAt = Date.now();
+      const pendingId = `pending-${completedAt}`;
+      const previous = {
+        bazaarHistory: mealFlow.bazaarHistory || [],
+        turnIndex: mealFlow.turnIndex,
+        phase: mealFlow.phase,
+        mealSlots: mealFlow.mealSlots,
+        ownerId: mealFlow.ownerId,
+        handoverById: mealFlow.handoverById,
+        handoverToId: mealFlow.handoverToId,
+        bazaar: mealDayState.bazaar,
+      };
+      const savedSequence = mealFlow.sequence || [];
+      const nextMemberName = savedSequence[(Number(mealFlow.turnIndex || 0) + 1) % Math.max(1, savedSequence.length)]?.name || '';
+      const completedEntry = {
+        id: pendingId, memberName: currentUser.name,
+        items: todayItems.map(item => ({ name: item.name, category: item.category || '', amount: Number(item.amount), unit: item.unit, price: Number(item.price) })),
+        total, nextMemberName,
+        completedAt,
+      };
+      const request = mealApi('/flow/complete', { method: 'POST' });
+      mealFlow.bazaarHistory = [completedEntry, ...previous.bazaarHistory];
+      const sequenceLength = Math.max(1, (mealFlow.sequence || []).length);
+      mealFlow.turnIndex = (Number(mealFlow.turnIndex || 0) + 1) % sequenceLength;
+      mealFlow.phase = 'meal';
+      mealFlow.mealSlots = [];
+      mealFlow.ownerId = null;
+      mealFlow.handoverById = null;
+      mealFlow.handoverToId = null;
+      mealDayState.bazaar = { ...(mealDayState.bazaar || {}), items: [], submittedBy: '', nextMember: '', submittedAt: null };
+      mealLoadedAt = Date.now();
+      bazaarListEditing = false;
+      await renderMealPage('bazaar-history');
+      request.then(result => {
+        mealFlow.bazaarHistory = (mealFlow.bazaarHistory || []).map(item => String(item.id) === pendingId
+          ? { ...item, id: result.id || pendingId, completedAt: Number(result.completedAt || completedAt), nextMemberName: result.next || item.nextMemberName }
+          : item);
         toast(`Bazaar completed. Next turn: ${result.next}`);
-        await renderMealPage('bazaar-history');
-      } catch (error) {
+      }).catch(error => {
+        mealFlow.bazaarHistory = previous.bazaarHistory;
+        mealFlow.turnIndex = previous.turnIndex;
+        mealFlow.phase = previous.phase;
+        mealFlow.mealSlots = previous.mealSlots;
+        mealFlow.ownerId = previous.ownerId;
+        mealFlow.handoverById = previous.handoverById;
+        mealFlow.handoverToId = previous.handoverToId;
+        mealDayState.bazaar = previous.bazaar;
+        mealLoadedAt = 0;
         toast(error.message || 'Bazaar could not be completed. Please try again.');
-        button.disabled = false;
-        button.textContent = 'Complete';
-      }
+        if (mealView === 'bazaar-history') renderMealPage('bazaar-add');
+      });
     });
     $('contentPage').querySelector('[data-bazaar-handover]')?.addEventListener('click', () => {
       activePageRoute = 'delegation';
