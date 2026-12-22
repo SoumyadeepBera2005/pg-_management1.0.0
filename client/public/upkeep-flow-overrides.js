@@ -160,7 +160,7 @@
       const current = task.turn || sequenceNames[0];
       return {
         id: String(task.id), name: task.n, seq: sequence, names: namesByPhone,
-        type: task.type,
+        type: task.type, createdBy: task.createdByMemberId, createdByName: task.createdByName || previousById.get(String(task.id))?.createdByName || '',
         done: Object.fromEntries(Object.entries(task.done || {}).map(([name, at]) => [phoneForName(name, members), at]).filter(([phone]) => phone)),
         turn: Math.max(0, sequenceNames.indexOf(current)), to: null,
         by: 'Community', at: previousById.get(String(task.id))?.at || Date.now(), last: task.last || null,
@@ -343,7 +343,8 @@
           return `<button type="button" class="${order >= 0 ? 'on' : ''}" data-upkeep-edit-task-member="${attr(member.phone)}">${order >= 0 ? `${order + 1}. ` : ''}${escapeHtml(member.name)}</button>`;
         }).join('');
         const editor = editing ? `<div class="card"><div class="field"><label for="editTaskName">Task name</label><input id="editTaskName" maxlength="160" value="${attr(editingTaskName)}"></div><label>Who will do it? Tap members in turn order</label><div class="bs-chips">${editorMembers}</div><div class="save-row"><button class="secondary" data-upkeep-cancel-task-edit>Cancel</button><button class="save-btn" data-upkeep-save-task="${attr(String(item.id))}">Save</button></div></div>` : '';
-        return `<div class="bs-card"><button class="bs-row" data-upkeep-toggle-task="${attr(String(item.id))}" aria-expanded="${expanded}" aria-controls="task-detail-${attr(String(item.id))}"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span></button>${expanded ? `<div id="task-detail-${attr(String(item.id))}">${taskDetails}${currentUser.role === 'Admin' ? `<div class="save-row"><button class="secondary" data-upkeep-edit-task="${attr(String(item.id))}" ${started ? 'disabled title="Locked after work starts"' : ''}>Edit</button><button class="secondary" data-upkeep-delete-task="${attr(String(item.id))}" ${started ? 'disabled title="Locked after work starts"' : ''}>Delete</button></div>` : ''}${editor}</div>` : ''}</div>`;
+        const isTaskCreator = item.createdByName === currentUser.name;
+        return `<div class="bs-card"><button class="bs-row" data-upkeep-toggle-task="${attr(String(item.id))}" aria-expanded="${expanded}" aria-controls="task-detail-${attr(String(item.id))}"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span></button>${expanded ? `<div id="task-detail-${attr(String(item.id))}">${taskDetails}<div class="bs-line"><span>Added by</span><b>${escapeHtml(item.createdByName || 'Member')}</b></div>${isTaskCreator ? `<div class="save-row"><button class="secondary" data-upkeep-edit-task="${attr(String(item.id))}" ${started ? 'disabled title="Locked after work starts"' : ''}>Edit</button><button class="secondary" data-upkeep-delete-task="${attr(String(item.id))}" ${started ? 'disabled title="Locked after work starts"' : ''}>Delete</button></div>` : ''}${editor}</div>` : ''}</div>`;
       }
       return `<div class="bs-card"><div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span></div><button class="bs-done" data-upkeep-complete-task="${attr(String(item.id))}" ${due ? '' : 'disabled'}>Work Complete</button></div>`;
     }).join('');
@@ -356,7 +357,7 @@
     const tabs = isBills && (allBillsView || historyView)
       ? `<div class="bs-tabs"><button data-upkeep-add-bill>Add Bill</button><button data-tab="all" class="${allBillsView ? 'on' : ''}">All Bills</button><button data-tab="history" class="${historyView ? 'on' : ''}">Bills History</button></div>`
       : !isBills && (allTasksView || taskHistoryView)
-        ? `<div class="bs-tabs">${currentUser.role === 'Admin' ? '<button data-upkeep-add-task>Add Task</button>' : ''}<button data-upkeep-task-tab="all" class="${allTasksView ? 'on' : ''}">All Tasks</button><button data-upkeep-task-tab="history" class="${taskHistoryView ? 'on' : ''}">Tasks History</button></div>` : '';
+        ? `<div class="bs-tabs"><button data-upkeep-add-task>Add Task</button><button data-upkeep-task-tab="all" class="${allTasksView ? 'on' : ''}">All Tasks</button><button data-upkeep-task-tab="history" class="${taskHistoryView ? 'on' : ''}">Tasks History</button></div>` : '';
     const empty = historyView ? 'Paid bill history will appear here with dates.'
       : taskHistoryView ? 'Completed tasks will appear here.'
       : isBills ? allBillsView ? 'No bills have been added yet.' : 'No bills in this PG / Mess yet.'
@@ -431,12 +432,7 @@
       return;
     }
     if (page === 'tasks') {
-      if (currentUser?.role === 'Admin') {
-        openTaskAddForm();
-        return;
-      }
-      renderSharedList('mytasks', 'all');
-      syncSharedManagement().catch(error => console.error('Could not refresh tasks:', error));
+      openTaskAddForm();
       return;
     }
     if (page === 'bills' || page === 'mytasks') {
@@ -909,7 +905,7 @@
       selectedType = room.type === 'Mess' ? 'MESS' : 'PG';
       currentCommunity = room.name;
       const currentMember = community.members.find(member => member.phone === phone);
-      currentUser = { name, phone, role: currentMember?.role || 'Member' };
+      currentUser = { name: result.memberName || currentMember?.name || name, phone, role: currentMember?.role || 'Member' };
       sessionStorage.setItem('upkeep_api_session_v1', result.sessionToken);
       sessionStorage.setItem('upkeep_session_resume_v1', JSON.stringify({ type: selectedType, community: currentCommunity, phone, name, role: currentUser.role, page: 'home' }));
       enterApp();

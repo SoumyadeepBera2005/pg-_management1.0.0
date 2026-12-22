@@ -98,7 +98,12 @@ export async function getBillsSnapshot(conn, roomId) {
 }
 
 export async function getChoresSnapshot(conn, roomId) {
-  const [chores] = await conn.query('SELECT * FROM chores WHERE room_id = ? ORDER BY sort_order ASC, id ASC', [roomId]);
+  const [chores] = await conn.query(
+    `SELECT c.*, creator.name AS created_by_name
+     FROM chores c LEFT JOIN members creator ON creator.id = c.created_by_member_id
+     WHERE c.room_id = ? ORDER BY c.sort_order ASC, c.id ASC`,
+    [roomId]
+  );
   const [members] = await conn.query(
     `SELECT cm.chore_id, cm.member_name, cm.completed_at, cm.sequence_order
      FROM chore_members cm JOIN chores c ON c.id = cm.chore_id
@@ -115,7 +120,8 @@ export async function getChoresSnapshot(conn, roomId) {
       const assigned = memberMap.get(chore.id) || [];
       const done = Object.fromEntries(assigned.filter(member => member.completed_at != null)
         .map(member => [member.member_name, Number(member.completed_at)]));
-      return { id: chore.id, n: chore.name, type: chore.chore_type, sh: assigned.map(member => member.member_name),
+      return { id: chore.id, n: chore.name, type: chore.chore_type, createdByMemberId: chore.created_by_member_id,
+        createdByName: chore.created_by_name || '', sh: assigned.map(member => member.member_name),
         done, turn: chore.turn_member_name || undefined, next: chore.next_member_name || undefined,
         part: done, last: parseJson(chore.last_json, null) };
     }),
@@ -172,7 +178,9 @@ export async function hydrateRoom(conn, roomId) {
   );
 
   const [choreRows] = await conn.query(
-    `SELECT * FROM chores WHERE room_id = ? ORDER BY sort_order ASC, id ASC`,
+    `SELECT c.*, creator.name AS created_by_name
+     FROM chores c LEFT JOIN members creator ON creator.id = c.created_by_member_id
+     WHERE c.room_id = ? ORDER BY c.sort_order ASC, c.id ASC`,
     [roomId]
   );
   const [choreMemberRows] = await conn.query(
@@ -271,6 +279,8 @@ export async function hydrateRoom(conn, roomId) {
         id: c.id,
         n: c.name,
         type: c.chore_type,
+        createdByMemberId: c.created_by_member_id,
+        createdByName: c.created_by_name || '',
         sh: cms.map((cm) => cm.member_name),
         done: Object.fromEntries(cms.filter((cm) => cm.completed_at != null).map((cm) => [cm.member_name, Number(cm.completed_at)])),
         turn: c.turn_member_name || undefined,

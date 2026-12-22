@@ -82,13 +82,15 @@ CREATE TABLE IF NOT EXISTS bill_payments (
 CREATE TABLE IF NOT EXISTS chores (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   room_id BIGINT UNSIGNED NOT NULL,
+  created_by_member_id BIGINT UNSIGNED NULL,
   name VARCHAR(160) NOT NULL,
   chore_type ENUM('ind', 'sh') NOT NULL DEFAULT 'ind',
   turn_member_name VARCHAR(120) NULL,
   next_member_name VARCHAR(120) NULL,
   last_json JSON NULL,
   sort_order INT UNSIGNED NOT NULL DEFAULT 0,
-  FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE
+  FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
+  FOREIGN KEY (created_by_member_id) REFERENCES members(id) ON DELETE SET NULL
 ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS chore_members (

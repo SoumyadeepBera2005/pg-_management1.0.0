@@ -93,6 +93,34 @@ async function init() {
       await conn.query('ALTER TABLE chore_members ADD COLUMN sequence_order INT UNSIGNED NOT NULL DEFAULT 0');
     }
 
+    const [choreCreatorCols] = await conn.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'chores' AND COLUMN_NAME = 'created_by_member_id'`,
+      [dbName]
+    );
+    const addedChoreCreatorColumn = choreCreatorCols.length === 0;
+    if (addedChoreCreatorColumn) {
+      await conn.query('ALTER TABLE chores ADD COLUMN created_by_member_id BIGINT UNSIGNED NULL');
+    }
+    const [creatorConstraints] = await conn.query(
+      `SELECT CONSTRAINT_NAME FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'chores'
+         AND COLUMN_NAME = 'created_by_member_id' AND REFERENCED_TABLE_NAME = 'members'`,
+      [dbName]
+    );
+    if (creatorConstraints.length === 0) {
+      await conn.query(
+        'ALTER TABLE chores ADD CONSTRAINT fk_chores_creator FOREIGN KEY (created_by_member_id) REFERENCES members(id) ON DELETE SET NULL'
+      );
+    }
+    if (addedChoreCreatorColumn) {
+      await conn.query(
+        `UPDATE chores c JOIN rooms r ON r.id = c.room_id
+         SET c.created_by_member_id = r.admin_member_id
+         WHERE r.admin_member_id IS NOT NULL`
+      );
+    }
+
     console.log(`Initialized database "${dbName}" with ${statements.length} MySQL tables successfully.`);
   } finally {
     await conn.end();

@@ -65,7 +65,7 @@ TiDB Cloud-এ database reachable আছে এবং database user-এর acces
 
 ### Database schema একবার initialize করুন
 
-Deploy-এর পর Render service-এর Shell খুলে backend root-এ এই command একবার চালান:
+Deploy-এর পর, এবং পরে schema-তে নতুন column যোগ করা প্রতিটি update-এর পর Render service-এর Shell খুলে backend root-এ এই command চালান:
 
 ```sh
 npm run db:init

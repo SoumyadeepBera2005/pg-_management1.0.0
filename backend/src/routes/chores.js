@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import pool from '../config/db.js';
-import { requireAdmin, requireAuth } from '../middleware/auth.js';
+import { requireAuth } from '../middleware/auth.js';
 import { addNotification, getChoresSnapshot } from '../utils/roomState.js';
 import { sendPushToMember, sendPushToRoom } from '../utils/push.js';
 import { nextOf } from '../utils/schedule.js';
@@ -19,7 +19,7 @@ router.get('/', requireAuth, async (req, res, next) => {
   }
 });
 
-router.post('/', requireAuth, requireAdmin, async (req, res, next) => {
+router.post('/', requireAuth, async (req, res, next) => {
   const name = String(req.body?.name || '').trim();
   const choreType = 'ind';
   const requested = Array.isArray(req.body?.seq) ? req.body.seq : (Array.isArray(req.body?.sh) ? req.body.sh : [req.body?.turn]);
@@ -46,9 +46,9 @@ router.post('/', requireAuth, requireAdmin, async (req, res, next) => {
     const sortOrder = Number(maxRows[0].max_order) + 1;
 
     const [ins] = await conn.query(
-      `INSERT INTO chores (room_id, name, chore_type, turn_member_name, sort_order)
-       VALUES (?, ?, ?, ?, ?)`,
-      [req.auth.roomId, name, choreType, choreType === 'ind' ? turn : null, sortOrder]
+      `INSERT INTO chores (room_id, created_by_member_id, name, chore_type, turn_member_name, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [req.auth.roomId, req.auth.memberId, name, choreType, choreType === 'ind' ? turn : null, sortOrder]
     );
     for (const mName of members) {
       await conn.query('INSERT INTO chore_members (chore_id, member_name, sequence_order) VALUES (?, ?, ?)', [ins.insertId, mName, members.indexOf(mName)]);
@@ -71,7 +71,7 @@ router.post('/', requireAuth, requireAdmin, async (req, res, next) => {
   }
 });
 
-router.patch('/:id', requireAuth, requireAdmin, async (req, res, next) => {
+router.patch('/:id', requireAuth, async (req, res, next) => {
   const choreId = Number(req.params.id);
   const name = String(req.body?.name || '').trim();
   const choreType = 'ind';
@@ -101,6 +101,10 @@ router.patch('/:id', requireAuth, requireAdmin, async (req, res, next) => {
       return res.status(404).json({ error: 'Task not found' });
     }
     const existing = rows[0];
+    if (Number(existing.created_by_member_id) !== Number(req.auth.memberId)) {
+      await conn.rollback();
+      return res.status(403).json({ error: 'Only the member who added this task can edit it.' });
+    }
     const [oldMemberRows] = await conn.query(
       'SELECT member_name, completed_at, sequence_order FROM chore_members WHERE chore_id = ? ORDER BY sequence_order ASC FOR UPDATE',
       [choreId]
@@ -151,19 +155,23 @@ router.patch('/:id', requireAuth, requireAdmin, async (req, res, next) => {
   }
 });
 
-router.delete('/:id', requireAuth, requireAdmin, async (req, res, next) => {
+router.delete('/:id', requireAuth, async (req, res, next) => {
   const choreId = Number(req.params.id);
   let conn;
   try {
     conn = await pool.getConnection();
     await conn.beginTransaction();
     const [rows] = await conn.query(
-      'SELECT id, last_json FROM chores WHERE id = ? AND room_id = ? LIMIT 1 FOR UPDATE',
+      'SELECT id, created_by_member_id, last_json FROM chores WHERE id = ? AND room_id = ? LIMIT 1 FOR UPDATE',
       [choreId, req.auth.roomId]
     );
     if (rows.length === 0) {
       await conn.rollback();
       return res.status(404).json({ error: 'Task not found' });
+    }
+    if (Number(rows[0].created_by_member_id) !== Number(req.auth.memberId)) {
+      await conn.rollback();
+      return res.status(403).json({ error: 'Only the member who added this task can delete it.' });
     }
     const [members] = await conn.query(
       'SELECT completed_at FROM chore_members WHERE chore_id = ? FOR UPDATE',
