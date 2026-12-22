@@ -526,6 +526,7 @@
   let reportsRequest = null;
   let rulesPageTab = 'add';
   let rulesPageItems = [];
+  let editingRuleId = null;
   let rulesPageLoaded = false;
   let rulesPageRequest = null;
   async function loadRulesPageItems() {
@@ -542,7 +543,13 @@
   function renderRulesPage(tab = (currentUser.role === 'Admin' ? 'add' : 'view')) {
     const isAdmin = currentUser.role === 'Admin';
     rulesPageTab = isAdmin ? tab : 'view';
-    const list = rulesPageItems.map(rule => `<article class="bs-card"><div class="bs-more" style="border:0;padding:14px 16px;overflow-wrap:anywhere"><b>${escapeHtml(rule.title || 'Rule')}</b><p>${escapeHtml(rule.details || '')}</p></div></article>`).join('');
+    const list = rulesPageItems.map((rule, index) => {
+      const editing = String(editingRuleId) === String(rule.id);
+      const content = editing
+        ? `<div class="field"><label for="editRuleTitle">Rule title</label><input id="editRuleTitle" maxlength="160" value="${attr(rule.title || '')}"></div><div class="field"><label for="editRuleDetails">Rule details</label><textarea id="editRuleDetails" maxlength="5000">${escapeHtml(rule.details || '')}</textarea></div><div class="save-row"><button type="button" class="secondary" data-rule-cancel>Cancel</button><button type="button" class="save-btn" data-rule-save="${attr(String(rule.id))}">Save</button></div>`
+        : `<b><span class="rule-number">${index + 1}.</span> ${escapeHtml(rule.title || 'Rule')}</b><p>${escapeHtml(rule.details || '')}</p>${isAdmin ? `<div class="save-row"><button type="button" class="secondary" data-rule-edit="${attr(String(rule.id))}">Edit</button><button type="button" class="secondary" data-rule-delete="${attr(String(rule.id))}">Delete</button></div>` : ''}`;
+      return `<article class="bs-card"><div class="bs-more" style="border:0;padding:14px 16px;overflow-wrap:anywhere">${content}</div></article>`;
+    }).join('');
     const body = rulesPageTab === 'add' && isAdmin
       ? `<div class="field"><label for="ruleTitle">Rule title</label><input id="ruleTitle" maxlength="160"></div><div class="field"><label for="ruleDetails">Rule details</label><textarea id="ruleDetails" maxlength="5000"></textarea></div><button class="primary" id="submitRule">Add rule</button>`
       : rulesPageLoaded ? list || '<div class="empty-note">No rules added yet.</div>' : '<div class="empty-note">Loading rules…</div>';
@@ -552,6 +559,54 @@
     pageShell('Rule Inform', '', `<div class="bs">${tabs}${body}</div>`);
     $('contentPage').classList.add('bsw');
     $('contentPage').querySelectorAll('[data-rule-tab]').forEach(button => button.addEventListener('click', () => renderRulesPage(button.dataset.ruleTab)));
+    $('contentPage').querySelectorAll('[data-rule-edit]').forEach(button => button.addEventListener('click', () => {
+      editingRuleId = button.dataset.ruleEdit;
+      renderRulesPage('view');
+    }));
+    $('contentPage').querySelector('[data-rule-cancel]')?.addEventListener('click', () => {
+      editingRuleId = null;
+      renderRulesPage('view');
+    });
+    $('contentPage').querySelectorAll('[data-rule-save]').forEach(button => button.addEventListener('click', async () => {
+      const title = $('editRuleTitle')?.value.trim() || '';
+      const details = $('editRuleDetails')?.value.trim() || '';
+      if (!title) return toast('Enter the rule title.');
+      if (!details) return toast('Enter the rule details.');
+      button.disabled = true;
+      try {
+        const response = await fetch(apiUrl(`/api/rules/${encodeURIComponent(button.dataset.ruleSave)}`), {
+          method: 'PATCH', headers: apiHeaders(), body: JSON.stringify({ title, details }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Could not update this rule.');
+        editingRuleId = null;
+        rulesPageLoaded = false;
+        await loadRulesPageItems();
+        renderRulesPage('view');
+        toast('Rule updated.');
+      } catch (error) {
+        toast(error.message);
+        button.disabled = false;
+      }
+    }));
+    $('contentPage').querySelectorAll('[data-rule-delete]').forEach(button => button.addEventListener('click', async () => {
+      if (!window.confirm('Delete this rule?')) return;
+      button.disabled = true;
+      try {
+        const response = await fetch(apiUrl(`/api/rules/${encodeURIComponent(button.dataset.ruleDelete)}`), {
+          method: 'DELETE', headers: apiHeaders(),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Could not delete this rule.');
+        rulesPageLoaded = false;
+        await loadRulesPageItems();
+        renderRulesPage('view');
+        toast('Rule deleted.');
+      } catch (error) {
+        toast(error.message);
+        button.disabled = false;
+      }
+    }));
     $('submitRule')?.addEventListener('click', async buttonEvent => {
       const button = buttonEvent.currentTarget;
       const title = $('ruleTitle')?.value.trim() || '';
@@ -566,6 +621,7 @@
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Could not add this rule.');
+        editingRuleId = null;
         rulesPageLoaded = false;
         await loadRulesPageItems();
         renderRulesPage('view');
