@@ -23,6 +23,8 @@
   let editingTaskId = null;
   let editingTaskName = '';
   let editingTaskMembers = [];
+  let expandedTaskId = null;
+  let expandedTaskHistoryId = null;
   let syncedBillData = null;
   let syncedTaskData = null;
   let volatileDb = null;
@@ -165,7 +167,7 @@
       };
     });
     const history = (state.choreHistory || []).map(item => ({
-      name: item.c, who: item.who?.join(', ') || 'Member', for: '', at: Number(item.t || Date.now()),
+      id: String(item.id), name: item.c, who: item.who?.join(', ') || 'Member', for: '', at: Number(item.t || Date.now()),
     }));
     const nextValue = JSON.stringify({ tasks, history });
     const previousValue = syncedTaskData ? JSON.stringify(syncedTaskData) : localStorage.getItem(storageKey);
@@ -319,7 +321,9 @@
       }
       if (taskHistoryView) {
         const time = new Date(item.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-        return `<div class="bs-card"><div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>Work completed by ${escapeHtml(item.who || 'Member')}<br>${time}</small></span></div></div>`;
+        const expanded = String(expandedTaskHistoryId) === String(item.id || item.at);
+        const taskId = attr(String(item.id || item.at));
+        return `<div class="bs-card"><button class="bs-row" data-upkeep-toggle-task-history="${taskId}" aria-expanded="${expanded}" aria-controls="task-history-detail-${taskId}"><span><b>${escapeHtml(item.name)}</b><small>Work completed by ${escapeHtml(item.who || 'Member')}</small></span></button>${expanded ? `<div class="bs-more" id="task-history-detail-${taskId}"><div class="bs-line"><span>Completed by</span><b>${escapeHtml(item.who || 'Member')}</b></div><div class="bs-line"><span>Completed on</span><b>${time}</b></div>${item.for ? `<div class="bs-line"><span>For</span><b>${escapeHtml(item.for)}</b></div>` : ''}</div>` : ''}</div>`;
       }
       const currentPhone = item.seq[item.turn] || item.seq[0];
       const nextPhone = item.seq.length ? item.seq[(item.turn + 1) % item.seq.length] : '';
@@ -333,12 +337,13 @@
         const started = Boolean(item.last?.t || Object.values(item.done || {}).some(Boolean));
         const editing = String(editingTaskId) === String(item.id);
         const taskDetails = `<div class="bs-more"><div class="bs-line"><span>Current turn</span><b>${escapeHtml(currentName)}</b></div><div class="bs-line"><span>Next turn</span><b>${escapeHtml(nextName)}</b></div><div class="bs-line"><span>Assigned sequence</span><b>${item.seq.map((phone, index) => `${index + 1}. ${escapeHtml(item.names?.[phone] || 'Member')}`).join('<br>')}</b></div><div class="bs-line"><span>Status</span><b>${started ? 'Started' : 'Not started'}</b></div></div>`;
+        const expanded = String(expandedTaskId) === String(item.id);
         const editorMembers = communityMembers().map(member => {
           const order = editingTaskMembers.indexOf(member.phone);
           return `<button type="button" class="${order >= 0 ? 'on' : ''}" data-upkeep-edit-task-member="${attr(member.phone)}">${order >= 0 ? `${order + 1}. ` : ''}${escapeHtml(member.name)}</button>`;
         }).join('');
         const editor = editing ? `<div class="card"><div class="field"><label for="editTaskName">Task name</label><input id="editTaskName" maxlength="160" value="${attr(editingTaskName)}"></div><label>Who will do it? Tap members in turn order</label><div class="bs-chips">${editorMembers}</div><div class="save-row"><button class="secondary" data-upkeep-cancel-task-edit>Cancel</button><button class="save-btn" data-upkeep-save-task="${attr(String(item.id))}">Save</button></div></div>` : '';
-        return `<div class="bs-card"><div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span></div>${taskDetails}${currentUser.role === 'Admin' ? `<div class="save-row"><button class="secondary" data-upkeep-edit-task="${attr(String(item.id))}" ${started ? 'disabled title="Locked after work starts"' : ''}>Edit</button><button class="secondary" data-upkeep-delete-task="${attr(String(item.id))}" ${started ? 'disabled title="Locked after work starts"' : ''}>Delete</button></div>` : ''}${editor}</div>`;
+        return `<div class="bs-card"><button class="bs-row" data-upkeep-toggle-task="${attr(String(item.id))}" aria-expanded="${expanded}" aria-controls="task-detail-${attr(String(item.id))}"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span></button>${expanded ? `<div id="task-detail-${attr(String(item.id))}">${taskDetails}${currentUser.role === 'Admin' ? `<div class="save-row"><button class="secondary" data-upkeep-edit-task="${attr(String(item.id))}" ${started ? 'disabled title="Locked after work starts"' : ''}>Edit</button><button class="secondary" data-upkeep-delete-task="${attr(String(item.id))}" ${started ? 'disabled title="Locked after work starts"' : ''}>Delete</button></div>` : ''}${editor}</div>` : ''}</div>`;
       }
       return `<div class="bs-card"><div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span></div><button class="bs-done" data-upkeep-complete-task="${attr(String(item.id))}" ${due ? '' : 'disabled'}>Work Complete</button></div>`;
     }).join('');
@@ -365,9 +370,19 @@
       expandedHistoryBillId = expandedHistoryBillId === historyKey ? null : historyKey;
       renderSharedList('bills', 'history');
     }));
+    workspace.querySelectorAll('[data-upkeep-toggle-task]').forEach(button => button.addEventListener('click', () => {
+      const taskId = button.dataset.upkeepToggleTask;
+      expandedTaskId = String(expandedTaskId) === String(taskId) ? null : taskId;
+      renderSharedList('mytasks', 'all');
+    }));
+    workspace.querySelectorAll('[data-upkeep-toggle-task-history]').forEach(button => button.addEventListener('click', () => {
+      const taskId = button.dataset.upkeepToggleTaskHistory;
+      expandedTaskHistoryId = String(expandedTaskHistoryId) === String(taskId) ? null : taskId;
+      renderSharedList('mytasks', 'history');
+    }));
     workspace.querySelector('[data-upkeep-add-task]')?.addEventListener('click', () => {
       activePageRoute = 'tasks';
-      previousFeatureRenderer('tasks');
+      openTaskAddForm();
     });
     workspace.querySelectorAll('[data-upkeep-task-tab]').forEach(button => button.addEventListener('click', () => {
       renderSharedList('mytasks', button.dataset.upkeepTaskTab);
@@ -379,6 +394,21 @@
   const originalGoHome = goHome;
   const pageBackStack = [];
   let activePageRoute = null;
+
+  function openTaskAddForm() {
+    previousFeatureRenderer('tasks');
+    const workspace = $('contentPage');
+    workspace.querySelector('[data-tab="all"]')?.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      renderSharedList('mytasks', 'all');
+    }, { capture: true });
+    workspace.querySelector('[data-tab="history"]')?.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      renderSharedList('mytasks', 'history');
+    }, { capture: true });
+  }
 
   function goToPreviousPage() {
     const previous = pageBackStack.pop();
@@ -401,6 +431,10 @@
       return;
     }
     if (page === 'tasks') {
+      if (currentUser?.role === 'Admin') {
+        openTaskAddForm();
+        return;
+      }
       renderSharedList('mytasks', 'all');
       syncSharedManagement().catch(error => console.error('Could not refresh tasks:', error));
       return;
@@ -426,6 +460,7 @@
         const task = syncedTaskData?.tasks.find(item => String(item.id) === String(editTask.dataset.upkeepEditTask));
         if (!task) return toast('Task could not be loaded. Refresh the task list.');
         editingTaskId = String(task.id);
+        expandedTaskId = editingTaskId;
         editingTaskName = task.name;
         editingTaskMembers = task.seq.slice();
         renderSharedList('mytasks', 'all');

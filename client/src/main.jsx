@@ -18,7 +18,7 @@ export function App() {
           doc.head.append(style);
           const script = doc.createElement('script');
           script.id = 'upkeep-flow-overrides';
-          script.src = '/upkeep-flow-overrides.js?v=20261222-task-admin';
+          script.src = '/upkeep-flow-overrides.js?v=20261222-task-manage-cards';
           doc.body.append(script);
         }}
       />
