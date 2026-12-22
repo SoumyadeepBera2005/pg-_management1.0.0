@@ -162,7 +162,7 @@ router.delete('/:id', requireAuth, async (req, res, next) => {
     conn = await pool.getConnection();
     await conn.beginTransaction();
     const [rows] = await conn.query(
-      'SELECT id, created_by_member_id, last_json, handover_status FROM chores WHERE id = ? AND room_id = ? LIMIT 1 FOR UPDATE',
+      'SELECT id, created_by_member_id FROM chores WHERE id = ? AND room_id = ? LIMIT 1 FOR UPDATE',
       [choreId, req.auth.roomId]
     );
     if (rows.length === 0) {
@@ -172,14 +172,6 @@ router.delete('/:id', requireAuth, async (req, res, next) => {
     if (Number(rows[0].created_by_member_id) !== Number(req.auth.memberId)) {
       await conn.rollback();
       return res.status(403).json({ error: 'Only the member who added this task can delete it.' });
-    }
-    const [members] = await conn.query(
-      'SELECT completed_at FROM chore_members WHERE chore_id = ? FOR UPDATE',
-      [choreId]
-    );
-    if (rows[0].last_json != null || rows[0].handover_status || members.some(member => member.completed_at != null)) {
-      await conn.rollback();
-      return res.status(409).json({ error: 'This task cannot be deleted after work has started.' });
     }
     await conn.query('DELETE FROM chores WHERE id = ? AND room_id = ?', [choreId, req.auth.roomId]);
     await conn.commit();
