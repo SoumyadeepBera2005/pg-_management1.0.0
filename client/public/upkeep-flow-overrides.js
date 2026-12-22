@@ -18,6 +18,8 @@
   const dbKey = 'upkeep_app_community_v3';
   let memberRefreshTimer = null;
   let editingBillId = null;
+  let expandedBillId = null;
+  let expandedHistoryBillId = null;
   let syncedBillData = null;
   let syncedTaskData = null;
   let volatileDb = null;
@@ -238,7 +240,15 @@
       try { data = JSON.parse(localStorage.getItem(storageKey) || '{}'); } catch { data = {}; }
     }
     const entries = isBills
-      ? historyView ? (data.history || []).slice().sort((a, b) => a.at - b.at)
+      ? historyView ? (() => {
+          const sharedBills = (data.bills || []).filter(bill => bill.type === 'shared' && Object.keys(bill.paid || {}).length)
+            .map(bill => ({ ...bill, historyKind: 'shared-bill', at: Math.max(...Object.values(bill.paid).map(Number)) }));
+          const currentPayments = new Set(sharedBills.flatMap(bill => Object.entries(bill.paid || {})
+            .map(([phone, at]) => `${bill.name}\u0000${bill.names?.[phone] || 'Member'}\u0000${Number(at)}`)));
+          const payments = (data.history || []).filter(payment => payment.type !== 'sh' ||
+            !currentPayments.has(`${payment.name}\u0000${payment.who}\u0000${Number(payment.at)}`));
+          return [...payments, ...sharedBills].sort((a, b) => a.at - b.at);
+        })()
         : allBillsView ? (data.bills || [])
           : (data.bills || []).filter(bill => (bill.members || []).includes(currentUser.phone) &&
             (bill.type === 'individual'
@@ -248,6 +258,16 @@
     const list = entries.slice().reverse().map(item => {
       if (isBills) {
         if (historyView) {
+          if (item.historyKind === 'shared-bill') {
+            const paidMembers = (item.members || []).filter(phone => item.paid?.[phone]);
+            const expanded = String(expandedHistoryBillId) === String(item.id);
+            const details = (item.members || []).map(phone => {
+              const paidAt = item.paid?.[phone];
+              const time = paidAt ? new Date(Number(paidAt)).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+              return `<div class="bs-line"><span>${escapeHtml(item.names?.[phone] || 'Member')}</span><b>${paidAt ? `✅ ${time}` : 'Not paid'}</b></div>`;
+            }).join('');
+            return `<div class="bs-card"><button class="bs-row" data-upkeep-toggle-history-bill="${attr(String(item.id))}" aria-expanded="${expanded}" aria-controls="history-bill-detail-${attr(String(item.id))}"><span><b>${escapeHtml(item.name)}</b><small>Shared, ${paidMembers.length} of ${item.members.length} paid</small></span><span class="bs-amt">\u20b9${Number(item.total).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</span></button>${expanded ? `<div class="bs-more" id="history-bill-detail-${attr(String(item.id))}">${details}</div>` : ''}</div>`;
+          }
           const time = new Date(item.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
           return `<div class="bs-card"><div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>${item.type === 'ind' ? 'Individual bill' : 'Shared bill'} \u00b7 Paid by ${escapeHtml(item.who)}<br>${time}</small></span><span class="bs-amt">\u20b9${Number(item.amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div></div>`;
         }
@@ -259,17 +279,25 @@
         const due = item.type === 'individual' ? currentPhone === currentUser.phone
           : billMembers.includes(currentUser.phone) && !item.paid?.[currentUser.phone];
         const complete = unpaidMembers.length === 0;
-        const amount = item.type === 'shared' ? Number(item.total) / Math.max(1, billMembers.length) : Number(item.total);
+        const amount = item.type === 'shared' && !allBillsView ? Number(item.total) / Math.max(1, billMembers.length) : Number(item.total);
         const names = phones => phones.filter(Boolean).map(phone => escapeHtml(item.names?.[phone] || 'Member')).join(', ') || 'None';
         const locked = paidMembers.length > 0 || Boolean(item.last?.t);
         const editing = String(editingBillId) === String(item.id);
-        const individualDetails = `<div class="bs-line"><span>Current turn</span><span>${names([currentPhone])}</span></div><div class="bs-line"><span>Next turn</span><span>${names([nextPhone])}</span></div><div class="bs-line"><span>Payment sequence</span><span>${names(billMembers)}</span></div>${item.last?.t ? `<div class="bs-line"><span>Last paid</span><span>${escapeHtml(item.last.by)} \u00b7 ${new Date(item.last.t).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span></div>` : ''}`;
-        const sharedDetails = `<div class="bs-line"><span>Paid by</span><span>${names(paidMembers)}</span></div><div class="bs-line"><span>Not paid</span><span>${names(unpaidMembers)}</span></div>`;
-        const status = item.type === 'individual'
-          ? due ? 'Individual \u00b7 your turn to pay' : `Individual \u00b7 current turn: ${item.names?.[currentPhone] || 'Member'}`
-          : `Shared \u00b7 ${complete ? 'Completed' : item.paid?.[currentUser.phone] ? 'You paid' : due ? 'Payment due' : 'Waiting for your payment'}`;
+        const dateAdded = new Date(item.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+        const individualDetails = `<div class="bs-line"><span>Bill type</span><b>Individual</b></div><div class="bs-line"><span>Total amount</span><b>\u20b9${Number(item.total).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b></div><div class="bs-line"><span>Added by</span><b>${escapeHtml(item.by || 'Community')}</b></div><div class="bs-line"><span>Added on</span><b>${dateAdded}</b></div>${billMembers.map((phone, index) => `<div class="bs-line"><span>${index + 1}. ${escapeHtml(item.names?.[phone] || 'Member')}</span><b>${phone === currentPhone ? 'Current turn' : ''}</b></div>`).join('')}${item.last?.t ? `<div class="bs-line"><span>Last paid</span><b>${escapeHtml(item.last.by)} \u00b7 ${new Date(item.last.t).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</b></div>` : ''}`;
+        const sharedDetails = `<div class="bs-line"><span>Bill type</span><b>Shared</b></div><div class="bs-line"><span>Total amount</span><b>\u20b9${Number(item.total).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b></div><div class="bs-line"><span>Added by</span><b>${escapeHtml(item.by || 'Community')}</b></div><div class="bs-line"><span>Added on</span><b>${dateAdded}</b></div><div class="bs-line"><span>Paid by</span><b>${names(paidMembers)}</b></div><div class="bs-line"><span>Not paid</span><b>${names(unpaidMembers)}</b></div>`;
+        const status = allBillsView
+          ? item.type === 'individual' ? `Current turn: ${escapeHtml(item.names?.[currentPhone] || 'Member')}` : `Shared, ${paidMembers.length} of ${billMembers.length} paid`
+          : item.type === 'individual'
+            ? due ? 'Individual \u00b7 your turn to pay' : `Individual \u00b7 current turn: ${item.names?.[currentPhone] || 'Member'}`
+            : `Shared \u00b7 ${complete ? 'Completed' : item.paid?.[currentUser.phone] ? 'You paid' : due ? 'Payment due' : 'Waiting for your payment'}`;
         const canRebill = currentUser.role === 'Admin' && allBillsView && item.type === 'shared' && complete;
-        return `<div class="bs-card"><div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span><span class="bs-amt">\u20b9${amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div><div class="bs-more">${item.type === 'individual' ? individualDetails : sharedDetails}</div>${due && !allBillsView ? `<button class="bs-done" data-upkeep-pay-bill="${attr(String(item.id))}">Payment Done</button>` : ''}${canRebill ? `<button class="bs-done bs-alt" data-upkeep-rebill-bill="${attr(String(item.id))}">Rebill</button>` : ''}${currentUser.role === 'Admin' && allBillsView ? `<div class="save-row"><button class="secondary" data-upkeep-edit-bill="${attr(String(item.id))}" ${locked ? 'disabled title="Locked after first payment"' : ''}>Edit</button><button class="secondary" data-upkeep-delete-bill="${attr(String(item.id))}" ${locked ? 'disabled title="Locked after first payment"' : ''}>Delete</button></div>` : ''}${editing ? `<div class="card"><div class="field"><label>Bill name</label><input id="editBillName" maxlength="160" value="${attr(item.name)}"></div><div class="field"><label>Total amount</label><input id="editBillAmount" type="number" min="0.01" step="0.01" value="${Number(item.total)}"></div><div class="field"><label>Bill type</label><select id="editBillType"><option value="sh" ${item.type === 'shared' ? 'selected' : ''}>Shared</option><option value="ind" ${item.type === 'individual' ? 'selected' : ''}>Individual</option></select></div><div class="save-row"><button class="secondary" data-upkeep-cancel-edit>Cancel</button><button class="save-btn" data-upkeep-save-edit="${attr(String(item.id))}">Save</button></div></div>` : ''}</div>`;
+        const expanded = allBillsView && String(expandedBillId) === String(item.id);
+        const summary = allBillsView
+          ? `<button class="bs-row" data-upkeep-toggle-bill="${attr(String(item.id))}" aria-expanded="${expanded}" aria-controls="bill-detail-${attr(String(item.id))}"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span><span class="bs-amt">\u20b9${amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</span></button>`
+          : `<div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span><span class="bs-amt">\u20b9${amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>`;
+        const details = item.type === 'individual' ? individualDetails : sharedDetails;
+        return `<div class="bs-card">${summary}${allBillsView ? expanded ? `<div class="bs-more" id="bill-detail-${attr(String(item.id))}">${details}</div>` : '' : `<div class="bs-more">${details}</div>`}${due && !allBillsView ? `<button class="bs-done" data-upkeep-pay-bill="${attr(String(item.id))}">Payment Done</button>` : ''}${canRebill ? `<button class="bs-done bs-alt" data-upkeep-rebill-bill="${attr(String(item.id))}">Rebill</button>` : ''}${currentUser.role === 'Admin' && allBillsView ? `<div class="save-row"><button class="secondary" data-upkeep-edit-bill="${attr(String(item.id))}" ${locked ? 'disabled title="Locked after first payment"' : ''}>Edit</button><button class="secondary" data-upkeep-delete-bill="${attr(String(item.id))}" ${locked ? 'disabled title="Locked after first payment"' : ''}>Delete</button></div>` : ''}${editing ? `<div class="card"><div class="field"><label>Bill name</label><input id="editBillName" maxlength="160" value="${attr(item.name)}"></div><div class="field"><label>Total amount</label><input id="editBillAmount" type="number" min="0.01" step="0.01" value="${Number(item.total)}"></div><div class="field"><label>Bill type</label><select id="editBillType"><option value="sh" ${item.type === 'shared' ? 'selected' : ''}>Shared</option><option value="ind" ${item.type === 'individual' ? 'selected' : ''}>Individual</option></select></div><div class="save-row"><button class="secondary" data-upkeep-cancel-edit>Cancel</button><button class="save-btn" data-upkeep-save-edit="${attr(String(item.id))}">Save</button></div></div>` : ''}</div>`;
       }
       const currentPhone = item.seq[item.turn] || item.seq[0];
       const nextPhone = item.seq.length ? item.seq[(item.turn + 1) % item.seq.length] : '';
@@ -331,6 +359,24 @@
   };
 
   document.addEventListener('click', async event => {
+    const toggleHistoryBill = event.target.closest('[data-upkeep-toggle-history-bill]');
+    if (toggleHistoryBill) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const billId = toggleHistoryBill.dataset.upkeepToggleHistoryBill;
+      expandedHistoryBillId = String(expandedHistoryBillId) === String(billId) ? null : billId;
+      renderSharedList('bills', 'history');
+      return;
+    }
+    const toggleBill = event.target.closest('[data-upkeep-toggle-bill]');
+    if (toggleBill) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const billId = toggleBill.dataset.upkeepToggleBill;
+      expandedBillId = String(expandedBillId) === String(billId) ? null : billId;
+      renderSharedList('bills', 'all');
+      return;
+    }
     const addBill = event.target.closest('[data-upkeep-add-bill]');
     if (addBill) {
       event.preventDefault();
@@ -382,12 +428,13 @@
       event.stopImmediatePropagation();
       if (cancelBillEdit) {
         editingBillId = null;
-        renderSharedList('bills');
+        renderSharedList('bills', 'all');
         return;
       }
       if (editBill) {
         editingBillId = editBill.dataset.upkeepEditBill;
-        renderSharedList('bills');
+        expandedBillId = editingBillId;
+        renderSharedList('bills', 'all');
         return;
       }
       const localBillId = deleteBill?.dataset.upkeepDeleteBill || saveBill?.dataset.upkeepSaveEdit;
@@ -409,12 +456,12 @@
         if (!response.ok) throw new Error(state.error || 'Could not update this bill.');
         editingBillId = null;
         applyBillsState(state);
-        renderSharedList('bills');
+        renderSharedList('bills', 'all');
       } catch (error) {
         toast(error.message);
         if (error.message.includes('no longer on the server')) {
           editingBillId = null;
-          renderSharedList('bills');
+          renderSharedList('bills', 'all');
         }
       }
       return;
