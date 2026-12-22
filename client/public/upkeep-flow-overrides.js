@@ -1,5 +1,20 @@
 (() => {
   const $ = id => document.getElementById(id);
+  const apiBase = String(window.UPKEEP_API_BASE || '').replace(/\/+$/, '');
+  const apiUrl = path => {
+    const localHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+    if (!apiBase && !localHost) {
+      throw new Error('Backend URL is missing. Set VITE_API_URL in Vercel and redeploy the frontend.');
+    }
+    return `${apiBase}${path}`;
+  };
+  const readApiJson = async response => {
+    const contentType = response.headers.get('content-type') || '';
+    if (!contentType.toLowerCase().includes('application/json')) {
+      throw new Error(`Backend API returned a non-JSON response (HTTP ${response.status}). Check VITE_API_URL in Vercel and confirm the Render service is running.`);
+    }
+    return response.json();
+  };
   const dbKey = 'upkeep_app_community_v3';
   let memberRefreshTimer = null;
   let editingBillId = null;
@@ -161,7 +176,7 @@
     if (!apiToken() || !currentUser || !currentCommunity) return;
     const headers = { Authorization: `Bearer ${apiToken()}` };
     const [billResponse, taskResponse] = await Promise.all([
-      fetch('/api/bills', { headers }), fetch('/api/chores', { headers }),
+      fetch(apiUrl('/api/bills'), { headers }), fetch(apiUrl('/api/chores'), { headers }),
     ]);
     if (!billResponse.ok || !taskResponse.ok) return;
     const [billState, taskState] = await Promise.all([billResponse.json(), taskResponse.json()]);
@@ -186,7 +201,7 @@
       localBill ||= (JSON.parse(localStorage.getItem(storageKey) || '{}').bills || [])
         .find(bill => String(bill.id) === String(localId));
     } catch { /* browser storage may be full or contain older data */ }
-    const response = await fetch('/api/bills', { headers: { Authorization: `Bearer ${apiToken()}` } });
+    const response = await fetch(apiUrl('/api/bills'), { headers: { Authorization: `Bearer ${apiToken()}` } });
     const state = await response.json();
     if (!response.ok) throw new Error(state.error || 'Could not load bills from the server.');
     const remoteBills = state.bills || [];
@@ -349,7 +364,7 @@
       rebillBill.textContent = 'Starting…';
       try {
         const billId = await resolveRemoteBillId(rebillBill.dataset.upkeepRebillBill);
-        const response = await fetch(`/api/bills/${encodeURIComponent(billId)}/next-cycle`, {
+        const response = await fetch(apiUrl(`/api/bills/${encodeURIComponent(billId)}/next-cycle`), {
           method: 'POST', headers: apiHeaders(),
         });
         const state = await response.json();
@@ -386,12 +401,12 @@
         const billId = await resolveRemoteBillId(localBillId);
         let response;
         if (deleteBill) {
-          response = await fetch(`/api/bills/${encodeURIComponent(billId)}`, { method: 'DELETE', headers: apiHeaders() });
+          response = await fetch(apiUrl(`/api/bills/${encodeURIComponent(billId)}`), { method: 'DELETE', headers: apiHeaders() });
         } else {
           const title = $('editBillName').value.trim();
           const amount = Number($('editBillAmount').value);
           if (!title || !(amount > 0)) throw new Error('Enter a bill name and positive amount.');
-          response = await fetch(`/api/bills/${encodeURIComponent(billId)}`, {
+          response = await fetch(apiUrl(`/api/bills/${encodeURIComponent(billId)}`), {
             method: 'PATCH', headers: apiHeaders(),
             body: JSON.stringify({ title, amount, type: $('editBillType').value }),
           });
@@ -418,8 +433,8 @@
       const button = payBill || completeTask;
       const originalLabel = button.textContent;
       const endpoint = payBill
-        ? `/api/bills/${encodeURIComponent(button.dataset.upkeepPayBill)}/pay`
-        : `/api/chores/${encodeURIComponent(button.dataset.upkeepCompleteTask)}/complete`;
+        ? apiUrl(`/api/bills/${encodeURIComponent(button.dataset.upkeepPayBill)}/pay`)
+        : apiUrl(`/api/chores/${encodeURIComponent(button.dataset.upkeepCompleteTask)}/complete`);
       button.disabled = true;
       button.textContent = 'Saving…';
       try {
@@ -476,7 +491,7 @@
           }
         : { name, type: 'ind', turn: selectedNames[0], seq: selectedNames };
       if (isBill && !(body.amount > 0)) throw new Error('Enter the total amount');
-      const response = await fetch(isBill ? '/api/bills' : '/api/chores', {
+      const response = await fetch(apiUrl(isBill ? '/api/bills' : '/api/chores'), {
         method: 'POST', headers: apiHeaders(), body: JSON.stringify(body),
       });
       const state = await response.json();
@@ -509,7 +524,7 @@
     const token = apiToken();
     if (!token || !currentUser) return;
     try {
-      const response = await fetch('/api/notifications', { headers: { Authorization: `Bearer ${token}` } });
+      const response = await fetch(apiUrl('/api/notifications'), { headers: { Authorization: `Bearer ${token}` } });
       const result = await response.json();
       if (!response.ok) return;
       const messages = result.notifications || [];
@@ -536,14 +551,14 @@
         if (button) button.textContent = 'Phone notifications not enabled';
         return;
       }
-      const keyResponse = await fetch('/api/push/vapid-public-key');
+      const keyResponse = await fetch(apiUrl('/api/push/vapid-public-key'));
       const keyResult = await keyResponse.json();
       if (!keyResponse.ok || !keyResult.publicKey) throw new Error('Push notifications are not configured on the server.');
       const registration = await navigator.serviceWorker.register('/sw-push.js');
       const encodedKey = keyResult.publicKey.replace(/-/g, '+').replace(/_/g, '/');
       const applicationServerKey = Uint8Array.from(atob(encodedKey.padEnd(Math.ceil(encodedKey.length / 4) * 4, '=')), char => char.charCodeAt(0));
       const subscription = await registration.pushManager.getSubscription() || await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
-      const response = await fetch('/api/push/subscribe', {
+      const response = await fetch(apiUrl('/api/push/subscribe'), {
         method: 'POST', headers: apiHeaders(), body: JSON.stringify(subscription),
       });
       const result = await response.json();
@@ -615,12 +630,12 @@
     }
     createButton.disabled = true;
     try {
-      const response = await fetch('/api/auth/rooms', {
+      const response = await fetch(apiUrl('/api/auth/rooms'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ roomType: roomType(), name }),
       });
-      const result = await response.json();
+      const result = await readApiJson(response);
       if (!response.ok || !result.token) throw new Error(result.error || 'Could not create a shared token.');
       const db = readDb();
       const key = keyFor(selectedType, name);
@@ -676,7 +691,7 @@
     const loginButton = $('loginForm').querySelector('button[type="submit"]');
     loginButton.disabled = true;
     try {
-      const response = await fetch('/api/auth/login', {
+      const response = await fetch(apiUrl('/api/auth/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ roomType: roomType(), memberName: name, contact: phone, token, isCreator: false }),
@@ -729,7 +744,7 @@
     const saved = JSON.parse(sessionStorage.getItem('upkeep_session_resume_v1') || 'null');
     const apiToken = sessionStorage.getItem('upkeep_api_session_v1');
     if (apiToken) {
-      fetch('/api/auth/logout', {
+      fetch(apiUrl('/api/auth/logout'), {
         method: 'POST',
         headers: { Authorization: `Bearer ${apiToken}` },
       }).catch(error => console.error('Could not leave community:', error));
@@ -766,7 +781,7 @@
 
     const apiToken = sessionStorage.getItem('upkeep_api_session_v1');
     if (!apiToken) return;
-    fetch('/api/members', { headers: { Authorization: `Bearer ${apiToken}` } })
+    fetch(apiUrl('/api/members'), { headers: { Authorization: `Bearer ${apiToken}` } })
       .then(async response => {
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Could not refresh members.');
@@ -797,7 +812,7 @@
         return;
       }
       try {
-        const response = await fetch('/api/members', { headers: { Authorization: `Bearer ${apiToken}` } });
+        const response = await fetch(apiUrl('/api/members'), { headers: { Authorization: `Bearer ${apiToken}` } });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Could not refresh members.');
         members = result.map(member => ({
@@ -841,7 +856,7 @@
       let roomState = null;
       if (apiToken()) {
         try {
-          const response = await fetch('/api/rooms/current', { headers: { Authorization: `Bearer ${apiToken()}` } });
+          const response = await fetch(apiUrl('/api/rooms/current'), { headers: { Authorization: `Bearer ${apiToken()}` } });
           if (response.ok) roomState = await response.json();
           else if (response.status === 401) {
             sessionStorage.removeItem('upkeep_api_session_v1');

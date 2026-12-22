@@ -1,4 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#f28a22"/>
-  <path d="M154 112v162c0 72 38 116 102 116s102-44 102-116V112h-72v159c0 31-10 46-30 46s-30-15-30-46V112z" fill="#fff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">UpKeep UK logo</title>
+  <defs>
+    <linearGradient id="orange" x1="145" y1="110" x2="340" y2="410" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ff8b08"/>
+      <stop offset="1" stop-color="#e85b08"/>
+    </linearGradient>
+    <linearGradient id="navy" x1="300" y1="110" x2="440" y2="410" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#123b5d"/>
+      <stop offset="1" stop-color="#071b35"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="82" fill="#fff"/>
+  <path d="M143 112h76v170c0 42 21 66 60 66 37 0 60-25 60-66V112h76v170c0 89-53 145-136 145s-136-56-136-145z" fill="url(#orange)"/>
+  <path d="M300 112h74v122l83-122h91L430 249l118 169h-92l-82-120v120h-74z" transform="translate(-35 0)" fill="url(#navy)"/>
+  <path d="M143 112h76v170c0 42 21 66 60 66" fill="none" stroke="#ffae37" stroke-opacity=".65" stroke-width="5"/>
+  <path d="m339 133 34 36-35 39" fill="none" stroke="#5b89aa" stroke-opacity=".65" stroke-width="5"/>
 </svg>

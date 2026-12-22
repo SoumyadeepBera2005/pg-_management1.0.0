@@ -12,6 +12,7 @@ export function App() {
           const frame = event.currentTarget;
           const doc = frame.contentDocument;
           if (!doc || doc.getElementById('upkeep-flow-overrides')) return;
+          frame.contentWindow.UPKEEP_API_BASE = String(import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
           const style = doc.createElement('style');
           style.textContent = '#communityNameField{display:none}.bs-done:disabled{background:#e7e3da!important;color:#777!important;cursor:not-allowed;opacity:.75;box-shadow:none}';
           doc.head.append(style);

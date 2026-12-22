@@ -9,7 +9,7 @@
 *{box-sizing:border-box}html,body{margin:0;min-height:100%;font-family:Inter,Arial,sans-serif;color:var(--ink);background:#fff}button,input,select,textarea{font:inherit}button{cursor:pointer}
 .screen{display:none;min-height:100vh}.screen.active{display:flex;flex-direction:column}
 .auth-wrap{width:min(100%,1050px);min-height:100vh;margin:auto;padding:60px 7vw;display:grid;grid-template-columns:1fr 1fr;gap:70px;align-items:center}
-.brand{padding:20px 50px 20px 0;border-right:1px solid #ded5bd}.brand-mark{width:76px;height:76px;border-radius:24px;background:var(--accent);display:grid;place-items:center;color:#fff;font-size:38px;font-weight:900;box-shadow:0 10px 25px #f28a2238;margin-bottom:20px}.brand-name{font-size:48px;letter-spacing:-2px;font-weight:850}.tagline{font-size:15px;color:var(--muted);margin-top:8px}
+.brand{padding:20px 50px 20px 0;border-right:1px solid #ded5bd}.brand-mark{display:block;width:100px;height:82px;object-fit:contain;margin:0 0 14px -12px}.brand-name{font-size:48px;letter-spacing:-2px;font-weight:850}.tagline{font-size:15px;color:var(--muted);margin-top:8px}
 .auth-form{width:100%;max-width:440px}.field{margin-bottom:20px}label{display:block;font-size:13px;color:#696b61;margin-bottom:9px;font-weight:650}
 input,select,textarea{width:100%;height:54px;border:1px solid var(--line);border-radius:14px;padding:0 15px;background:#fff;color:var(--ink);outline:none}textarea{height:105px;padding:14px;resize:vertical}input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px #f28a221c}
 .type-options{display:grid;grid-template-columns:1fr 1fr;gap:12px}.type-btn{height:56px;border:1.5px solid var(--line);border-radius:14px;background:#fff;font-weight:750;color:#5f625a}.type-btn.active{background:var(--soft);border-color:var(--accent);color:#bd5f08}
@@ -153,7 +153,7 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{width:0;hei
 <script>window.upkeepBootFallback=setTimeout(()=>document.body.classList.remove('upkeep-booting'),5000)</script>
 <section class="screen active" id="startScreen">
  <div class="auth-wrap">
-  <div class="brand"><div class="brand-mark">U</div><div class="brand-name">UpKeep</div><div class="tagline">Your stay, made simple.</div></div>
+  <div class="brand"><img class="brand-mark" src="/upkeep-icon.svg" alt="UpKeep UK logo"><div class="brand-name">UpKeep</div><div class="tagline">Your stay, made simple.</div></div>
   <div class="auth-form">
    <div class="field"><label>CHOOSE PG OR MESS</label><div class="type-options"><button class="type-btn active" data-type="PG" type="button">PG</button><button class="type-btn" data-type="MESS" type="button">Mess</button></div></div>
    <div class="field"><label id="communityLabel" for="communityName">ENTER NAME OF PG</label><input id="communityName" maxlength="50" placeholder="Enter PG name"><div class="error" id="communityError">Please enter the PG / Mess name.</div></div>
