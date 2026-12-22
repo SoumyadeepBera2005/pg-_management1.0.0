@@ -214,6 +214,27 @@
     return changed;
   }
 
+  let visibleMealHandoverSignature = '';
+  let mealHandoverRefreshBusy = false;
+  async function refreshVisibleMealHandover() {
+    const heading = $('contentPage')?.querySelector('h1')?.textContent;
+    if (mealHandoverRefreshBusy || !apiToken() || !['My Delegation', 'My Undertaking'].includes(heading)) return;
+    mealHandoverRefreshBusy = true;
+    try {
+      const flow = await mealApi('/flow');
+      const signature = JSON.stringify([flow.phase, flow.ownerId, flow.handoverById, flow.handoverToId]);
+      if (visibleMealHandoverSignature && signature !== visibleMealHandoverSignature) {
+        visibleMealHandoverSignature = signature;
+        renderHandoverTasks(heading === 'My Delegation' ? 'delegation' : 'undertaking');
+      } else if (!visibleMealHandoverSignature) {
+        visibleMealHandoverSignature = signature;
+      }
+    } catch (error) {
+      console.warn('Could not refresh Bazaar handover:', error);
+    } finally {
+      mealHandoverRefreshBusy = false;
+    }
+  }
   function renderHandoverTasks(page) {
     const isDelegation = page === 'delegation';
     const tasks = (syncedTaskData?.tasks || []).filter(task => isDelegation
@@ -239,17 +260,20 @@
       const assigned = flow.phase === 'bazaar' && Number(flow.ownerId) === me;
       const waiting = flow.phase === 'bazaar' && Number(flow.handoverToId) === me;
       const panel = $('contentPage').querySelector('.bs');
-      if (!panel || (isDelegation ? !assigned : !waiting)) return;
+      if (!panel || $('contentPage').querySelector('h1')?.textContent !== (isDelegation ? 'My Delegation' : 'My Undertaking')) return;
+      visibleMealHandoverSignature = JSON.stringify([flow.phase, flow.ownerId, flow.handoverById, flow.handoverToId]);
+      panel.querySelector('[data-bazaar-handover-card]')?.remove();
+      if (isDelegation ? !assigned : !waiting) return;
       if (isDelegation) {
         const ownerIndex = flow.sequence.findIndex(member => Number(member.id) === me);
         const nextMember = flow.sequence[(ownerIndex + 1) % Math.max(1, flow.sequence.length)];
         if (flow.handoverToId) {
           const handedTo = flow.members.find(member => Number(member.id) === Number(flow.handoverToId));
-          panel.insertAdjacentHTML('beforeend', `<article class="bs-card"><div class="bs-more"><b>Today's Bazaar</b><p>Delegated to ${escapeHtml(handedTo?.name || 'Member')}. Waiting for acceptance.</p></div></article>`);
+          panel.insertAdjacentHTML('beforeend', `<article class="bs-card" data-bazaar-handover-card><div class="bs-more"><b>Today's Bazaar</b><p>Delegated to ${escapeHtml(handedTo?.name || 'Member')}. Waiting for acceptance.</p></div></article>`);
           return;
         }
         const options = flow.members.filter(member => Number(member.id) !== me).map(member => `<option value="${member.id}" ${Number(member.id) === Number(nextMember?.id) ? 'selected' : ''}>${escapeHtml(member.name)}${Number(member.id) === Number(nextMember?.id) ? ' (Next turn)' : ''}</option>`).join('');
-        panel.insertAdjacentHTML('beforeend', `<article class="bs-card"><div class="bs-more"><b>Today's Bazaar</b><p>Choose who will take over your Bazaar.</p><label for="bazaarDelegateChoice">Delegate Member</label><select id="bazaarDelegateChoice" class="bs-select">${options}</select><button class="bs-done" id="sendBazaarDelegation">Delegate Done</button></div></article>`);
+        panel.insertAdjacentHTML('beforeend', `<article class="bs-card" data-bazaar-handover-card><div class="bs-more"><b>Today's Bazaar</b><p>Choose who will take over your Bazaar.</p><label for="bazaarDelegateChoice">Delegate Member</label><select id="bazaarDelegateChoice" class="bs-select">${options}</select><button class="bs-done" id="sendBazaarDelegation">Delegate Done</button></div></article>`);
         $('sendBazaarDelegation').onclick = async () => {
           const targetId = Number($('bazaarDelegateChoice').value);
           const target = flow.members.find(member => Number(member.id) === targetId);
@@ -259,9 +283,9 @@
         };
       } else {
         const from = flow.members.find(member => Number(member.id) === Number(flow.handoverById));
-        panel.insertAdjacentHTML('beforeend', `<article class="bs-card"><div class="bs-more"><b>Today's Bazaar</b><p>Handed over by ${escapeHtml(from?.name || 'Member')}</p><button class="bs-done" id="acceptBazaarDelegation">Accept Bazaar</button></div></article>`);
+        panel.insertAdjacentHTML('beforeend', `<article class="bs-card" data-bazaar-handover-card><div class="bs-more"><b>Today's Bazaar</b><p>Handed over by ${escapeHtml(from?.name || 'Member')}</p><button class="bs-done" id="acceptBazaarDelegation">Accept</button></div></article>`);
         $('acceptBazaarDelegation').onclick = async () => {
-          try { await mealApi('/flow/accept', { method: 'POST' }); invalidateMealCache(); toast('Bazaar accepted. It is now your turn.'); renderMealPage('your-bazaar'); }
+          try { await mealApi('/flow/accept', { method: 'POST' }); invalidateMealCache(); await loadMealFlow(); toast('Bazaar accepted. It is now your turn.'); await renderMealPage('your-bazaar'); }
           catch (error) { toast(error.message); }
         };
       }
@@ -924,7 +948,7 @@
     }));
     $('contentPage').querySelector('[data-meal-submit]')?.addEventListener('click', async event => {
       try {
-        const result = await mealApi('/flow/meal', { method: 'POST', body: JSON.stringify({ slot: $('mealSlot').value, count: $('mealCount').value, menu: $('mealMenu').value }) });
+        const result = await mealApi('/flow/meal', { method: 'POST', body: JSON.stringify({ date: mealDateKey(), slot: $('mealSlot').value, count: $('mealCount').value, menu: $('mealMenu').value }) });
         invalidateMealCache();
         if (result.phase === 'bazaar') { toast('Lunch and Dinner added. Your Bazaar is ready.'); renderMealPage('meal-history'); }
         else { toast('Meal saved. Add the other meal slot next.'); renderMealPage('meal-add'); }
@@ -1588,6 +1612,7 @@
     pollNotifications();
   }, 15000);
   setInterval(syncVisibleTaskPage, 2500);
+  setInterval(refreshVisibleMealHandover, 2500);
   setInterval(refreshVisibleReportPage, 5000);
   setInterval(refreshVisibleRulesPage, 5000);
 

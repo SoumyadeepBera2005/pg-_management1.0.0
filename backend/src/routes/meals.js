@@ -70,6 +70,8 @@ router.put('/flow/sequence', requireAuth, async (req, res, next) => {
 });
 
 router.post('/flow/meal', requireAuth, async (req, res, next) => {
+  const requestedDate = String(req.body?.date || todayKey()).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(requestedDate)) return res.status(400).json({ error: 'Invalid meal date.' });
   const slot = req.body?.slot === 'Dinner' ? 'Dinner' : req.body?.slot === 'Lunch' ? 'Lunch' : '';
   const count = Number(req.body?.count);
   const menu = String(req.body?.menu || '').trim();
@@ -87,7 +89,7 @@ router.post('/flow/meal', requireAuth, async (req, res, next) => {
     const nextPhase = nextSlots.length >= 2 ? 'bazaar' : 'meal';
     const nextMealMember = nextSlots.length >= 2 ? seq[(Number(state.turn_index) + 1) % seq.length]?.name || '' : current.name;
     const at = Date.now();
-    await conn.query('INSERT INTO meal_entries (room_id, member_id, member_name, meal_slot, meal_date, member_count, menu, next_member_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [req.auth.roomId, req.auth.memberId, req.auth.memberName, slot, todayKey(), count, menu, nextMealMember, at]);
+    await conn.query('INSERT INTO meal_entries (room_id, member_id, member_name, meal_slot, meal_date, member_count, menu, next_member_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [req.auth.roomId, req.auth.memberId, req.auth.memberName, slot, requestedDate, count, menu, nextMealMember, at]);
     await conn.query('UPDATE meal_flow_state SET meal_slots_json = ?, phase = ?, bazaar_owner_id = ?, handover_by_member_id = NULL, handover_to_member_id = NULL WHERE room_id = ?', [JSON.stringify(nextSlots), nextPhase, req.auth.memberId, req.auth.roomId]);
     await addNotification(conn, req.auth.roomId, `${req.auth.memberName} added ${slot.toLowerCase()} meal`, [req.auth.memberName]);
     await conn.commit(); res.status(201).json({ ok: true, phase: nextPhase, addedSlots: nextSlots });
@@ -132,10 +134,20 @@ router.post('/flow/complete', requireAuth, async (req, res, next) => {
     if (!items.length) { await conn.rollback(); return res.status(400).json({ error: 'Add at least one bazaar item first.' }); }
     const total = items.reduce((sum, item) => sum + Number(item.price), 0); const at = Date.now();
     const seq = typeof state.sequence_json === 'object' ? state.sequence_json : JSON.parse(state.sequence_json);
-    const nextIndex = (Number(state.turn_index) + 1) % Math.max(1, seq.length);
+    const bazaarOwnerIndex = seq.findIndex(member => Number(member.id) === Number(state.bazaar_owner_id));
+    const nextIndex = ((bazaarOwnerIndex >= 0 ? bazaarOwnerIndex : Number(state.turn_index)) + 1) % Math.max(1, seq.length);
     const nextName = seq[nextIndex]?.name || '';
     const [historyInsert] = await conn.query('INSERT INTO bazaar_history (room_id, member_id, member_name, items_json, total, next_member_name, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [req.auth.roomId, req.auth.memberId, req.auth.memberName, JSON.stringify(items), total, nextName, at]);
     await conn.query('DELETE FROM bazaar_items WHERE meal_day_id = ?', [days[0].id]);
+    const mealTurnMemberId = Number(seq[Number(state.turn_index) % Math.max(1, seq.length)]?.id || 0);
+    if (mealTurnMemberId) {
+      await conn.query(
+        `UPDATE meal_entries SET next_member_name = ? WHERE room_id = ? AND meal_date = ?
+         AND id IN (SELECT id FROM (SELECT id FROM meal_entries WHERE room_id = ? AND meal_date = ? AND member_id = ?
+           ORDER BY created_at DESC, id DESC LIMIT 2) AS current_turn_entries)`,
+        [nextName, req.auth.roomId, dateStr, req.auth.roomId, dateStr, mealTurnMemberId]
+      );
+    }
     await conn.query('UPDATE meal_flow_state SET turn_index = ?, phase = \'meal\', meal_slots_json = JSON_ARRAY(), bazaar_owner_id = NULL, handover_by_member_id = NULL, handover_to_member_id = NULL WHERE room_id = ?', [nextIndex, req.auth.roomId]);
     await conn.commit(); res.json({ ok: true, id: historyInsert.insertId, next: nextName, completedAt: at });
   } catch (err) { if (conn) await conn.rollback().catch(() => {}); next(err); } finally { if (conn) conn.release(); }
