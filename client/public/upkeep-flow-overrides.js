@@ -287,21 +287,13 @@
     workspace.classList.add('bsw');
     $('bottomBar').classList.add('visible');
     const title = historyView ? 'Bills History' : allBillsView ? 'Bill Sharing' : isBills ? 'Your Bills' : 'Your Task';
-    const tabs = currentUser.role === 'Admin' && isBills && (allBillsView || historyView)
-      ? `<div class="bs-tabs"><button data-tab="all" class="${allBillsView ? 'on' : ''}">All Bills</button><button data-tab="history" class="${historyView ? 'on' : ''}">Bills History</button></div>` : '';
+    const tabs = isBills && (allBillsView || historyView)
+      ? `<div class="bs-tabs"><button data-upkeep-add-bill>Add Bill</button><button data-tab="all" class="${allBillsView ? 'on' : ''}">All Bills</button><button data-tab="history" class="${historyView ? 'on' : ''}">Bills History</button></div>` : '';
     const empty = historyView ? 'Paid bill history will appear here with dates.'
       : isBills ? allBillsView ? 'No bills have been added yet.' : 'No bills in this PG / Mess yet.'
         : 'No tasks in this PG / Mess yet.';
-    workspace.innerHTML = `<div class="bs"><div class="bs-bar"><button class="bs-back" id="sharedListBack">\u2190</button><h1>${title}</h1>${isBills && !historyView && (!allBillsView || currentUser.role === 'Admin') ? '<button class="secondary" data-upkeep-add-bill>Add Bill</button>' : ''}${isBills && !historyView && !allBillsView ? '<button class="secondary" data-upkeep-bill-history>History</button>' : ''}</div>${tabs}${list || `<div class="empty-note">${empty}</div>`}</div>`;
+    workspace.innerHTML = `<div class="bs"><div class="bs-bar"><button class="bs-back" id="sharedListBack">\u2190</button><h1>${title}</h1></div>${tabs}${list || `<div class="empty-note">${empty}</div>`}</div>`;
     $('sharedListBack').onclick = () => historyView ? renderSharedList('bills', billHistoryReturnView) : goHome();
-    workspace.querySelectorAll('[data-tab]').forEach(button => button.addEventListener('click', () => {
-      billHistoryReturnView = 'all';
-      renderSharedList('bills', button.dataset.tab);
-    }));
-    workspace.querySelector('[data-upkeep-bill-history]')?.addEventListener('click', () => {
-      billHistoryReturnView = allBillsView ? 'all' : 'mine';
-      renderSharedList('bills', 'history');
-    });
   }
 
   const previousFeatureRenderer = renderFeaturePage;
@@ -325,8 +317,8 @@
   goHome = goToPreviousPage;
 
   renderFeaturePage = function (page) {
-    if (page === 'bill' && currentUser?.role !== 'Admin') {
-      renderSharedList('bills');
+    if (page === 'bill') {
+      renderSharedList('bills', 'all');
       syncSharedManagement().catch(error => console.error('Could not refresh bills:', error));
       return;
     }
@@ -351,7 +343,7 @@
       return;
     }
     const billsManagementTab = event.target.closest('#contentPage [data-tab="all"], #contentPage [data-tab="history"]');
-    if (billsManagementTab && currentUser?.role === 'Admin' && ['Bill Sharing', 'Bills History'].includes($('contentPage')?.querySelector('h1')?.textContent)) {
+    if (billsManagementTab && currentUser && ['Bill Sharing', 'Bills History'].includes($('contentPage')?.querySelector('h1')?.textContent)) {
       event.preventDefault();
       event.stopImmediatePropagation();
       billHistoryReturnView = 'all';
