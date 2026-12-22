@@ -1983,9 +1983,13 @@
     clearTimeout(typingStopTimer);
     sendTypingState(false);
   });
-  $('chatBubble').addEventListener('click', () => {
-    if (chatWindow.style.display !== 'none') beginChatPolling();
-  });
+  const syncChatPresentation = () => {
+    const isOpen = chatWindow.style.display !== 'none';
+    document.documentElement.classList.toggle('chat-open', isOpen);
+    if (isOpen) beginChatPolling();
+  };
+  $('chatBubble').addEventListener('click', syncChatPresentation);
+  $('closeChat').addEventListener('click', () => document.documentElement.classList.remove('chat-open'));
   // Mobile browsers may throttle timers after the app is backgrounded. Resume
   // the live room feed as soon as this page becomes active again.
   window.addEventListener('focus', () => { if (apiToken()) beginChatPolling(); });
