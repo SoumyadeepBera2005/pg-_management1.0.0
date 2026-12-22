@@ -974,9 +974,23 @@
       bazaarListEditing = !bazaarListEditing;
       renderMealPage('bazaar-add');
     });
-    $('contentPage').querySelector('[data-bazaar-complete]')?.addEventListener('click', async () => {
-      try { const result = await mealApi('/flow/complete', { method: 'POST' }); invalidateMealCache(); bazaarListEditing = false; toast(`Bazaar completed. Next turn: ${result.next}`); renderMealPage('meal'); }
-      catch (error) { toast(error.message); }
+    $('contentPage').querySelector('[data-bazaar-complete]')?.addEventListener('click', async event => {
+      const button = event.currentTarget;
+      if (button.disabled) return;
+      button.disabled = true;
+      button.textContent = 'Completing...';
+      try {
+        const result = await mealApi('/flow/complete', { method: 'POST' });
+        invalidateMealCache();
+        await loadMealFlow();
+        bazaarListEditing = false;
+        toast(`Bazaar completed. Next turn: ${result.next}`);
+        await renderMealPage('bazaar-history');
+      } catch (error) {
+        toast(error.message || 'Bazaar could not be completed. Please try again.');
+        button.disabled = false;
+        button.textContent = 'Complete';
+      }
     });
     $('contentPage').querySelector('[data-bazaar-handover]')?.addEventListener('click', () => {
       activePageRoute = 'delegation';
