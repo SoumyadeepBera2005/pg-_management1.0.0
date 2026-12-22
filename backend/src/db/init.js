@@ -37,6 +37,34 @@ export async function initDatabase() {
       await conn.query(stmt);
     }
 
+    const [mealFlowColumns] = await conn.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'meal_flow_state' AND COLUMN_NAME = 'meal_slots_json'`, [dbName]
+    );
+    if (!mealFlowColumns.length) {
+      await conn.query('ALTER TABLE meal_flow_state ADD COLUMN meal_slots_json JSON NULL AFTER phase');
+    }
+    const [mealEntryColumns] = await conn.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'meal_entries'
+         AND COLUMN_NAME IN ('meal_date', 'next_member_name')`, [dbName]
+    );
+    const existingMealEntryColumns = new Set(mealEntryColumns.map(column => column.COLUMN_NAME));
+    if (!existingMealEntryColumns.has('meal_date')) {
+      await conn.query("ALTER TABLE meal_entries ADD COLUMN meal_date CHAR(10) NOT NULL DEFAULT '' AFTER meal_slot");
+      await conn.query("UPDATE meal_entries SET meal_date = DATE_FORMAT(FROM_UNIXTIME(created_at / 1000), '%Y-%m-%d') WHERE meal_date = ''");
+    }
+    if (!existingMealEntryColumns.has('next_member_name')) {
+      await conn.query("ALTER TABLE meal_entries ADD COLUMN next_member_name VARCHAR(120) NOT NULL DEFAULT '' AFTER menu");
+    }
+    const [bazaarHistoryColumns] = await conn.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'bazaar_history' AND COLUMN_NAME = 'next_member_name'`, [dbName]
+    );
+    if (!bazaarHistoryColumns.length) {
+      await conn.query("ALTER TABLE bazaar_history ADD COLUMN next_member_name VARCHAR(120) NOT NULL DEFAULT '' AFTER total");
+    }
+
     const [notificationMemberCols] = await conn.query(
       `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'notifications' AND COLUMN_NAME = 'member_id'`, [dbName]

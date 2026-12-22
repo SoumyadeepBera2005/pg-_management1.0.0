@@ -210,7 +210,9 @@
       const panel = $('contentPage').querySelector('.bs');
       if (!panel || (isDelegation ? !assigned : !waiting)) return;
       if (isDelegation) {
-        const options = flow.members.filter(member => Number(member.id) !== me).map(member => `<option value="${member.id}">${escapeHtml(member.name)}</option>`).join('');
+        const ownerIndex = flow.sequence.findIndex(member => Number(member.id) === me);
+        const nextMember = flow.sequence[(ownerIndex + 1) % Math.max(1, flow.sequence.length)];
+        const options = nextMember ? `<option value="${nextMember.id}">${escapeHtml(nextMember.name)} · Next turn</option>` : '';
         panel.insertAdjacentHTML('beforeend', `<article class="bs-card"><div class="bs-more"><b>Today’s Bazaar</b><p>Choose who will take over your Bazaar.</p><select id="bazaarDelegateChoice" class="bs-select">${options}</select><button class="bs-done" id="sendBazaarDelegation">Delegate Bazaar</button></div></article>`);
         $('sendBazaarDelegation').onclick = async () => {
           const targetId = Number($('bazaarDelegateChoice').value);
@@ -753,6 +755,7 @@
   let mealItemDraft = null;
   let mealItemEditId = null;
   let mealSlotChoice = 'Lunch';
+  let bazaarListEditing = false;
   const mealApi = async (path, options = {}) => {
     const response = await fetch(apiUrl(`/api/meals${path}`), { ...options, headers: { ...apiHeaders(), ...(options.headers || {}) } });
     const result = await response.json();
@@ -767,7 +770,10 @@
       mealApi('/flow'), mealApi(`/?date=${mealDateKey()}`),
     ]).then(([flowResult, dayResult]) => {
       mealFlow = flowResult;
-      if (!mealSequenceDraft) mealSequenceDraft = mealFlow.sequence.map(member => ({ ...member }));
+      if (!Array.isArray(mealSequenceDraft) || !mealSequenceDraft.length) {
+        const savedSequence = Array.isArray(mealFlow.sequence) ? mealFlow.sequence : [];
+        mealSequenceDraft = (savedSequence.length ? savedSequence : mealFlow.members).map(member => ({ ...member }));
+      }
       mealDayState = dayResult.mealDay;
       mealLoadedAt = Date.now();
     }).finally(() => { mealLoadPromise = null; });
@@ -780,45 +786,70 @@
     $('contentPage').classList.add('bsw');
     try { await loadMealFlow(); } catch (error) { toast(error.message); return; }
     const me = Number(mealFlow.members.find(member => member.name === currentUser.name)?.id || 0);
-    mealFlow.sequence = mealSequenceDraft;
-    const currentTurn = mealFlow.sequence[Number(mealFlow.turnIndex) % Math.max(1, mealFlow.sequence.length)];
+    const savedTurn = mealFlow.sequence[Number(mealFlow.turnIndex) % Math.max(1, mealFlow.sequence.length)];
+    const currentTurn = mealSequenceDraft.find(member => Number(member.id) === Number(savedTurn?.id)) || mealSequenceDraft[0];
     const ownerId = Number(mealFlow.ownerId || 0);
     const pendingForMe = Number(mealFlow.handoverToId || 0) === me;
     const myBazaar = mealFlow.phase === 'bazaar' && ownerId === me;
-    const historyRows = mealView === 'meal-history' ? mealFlow.mealHistory.map(item => `<article class="bs-card"><div class="bs-more"><b>${escapeHtml(item.slot)} · ${escapeHtml(item.memberName)}</b><div class="bs-line"><span>Date and time</span><b>${mealDateTime(item.createdAt)}</b></div><div class="bs-line"><span>Members</span><b>${Number(item.count)}</b></div><p>${escapeHtml(item.menu)}</p></div></article>`).join('') : mealFlow.bazaarHistory.map(item => `<article class="bs-card"><div class="bs-more"><b>Bazaar by ${escapeHtml(item.memberName)}</b><div class="bs-line"><span>Date and time</span><b>${mealDateTime(item.completedAt)}</b></div>${item.items.map(row => `<div class="bs-line"><span>${escapeHtml(row.name)} · ${Number(row.amount)} ${escapeHtml(row.unit)}</span><b>₹${Number(row.price).toFixed(2)}</b></div>`).join('')}<div class="bs-line"><span>Total amount</span><b>₹${Number(item.total).toFixed(2)}</b></div><div class="bs-line"><span>Next bazaar</span><b>${escapeHtml(mealFlow.sequence[(Number(mealFlow.turnIndex) + 1) % mealFlow.sequence.length]?.name || '—')}</b></div></div></article>`).join('');
+    const historyRows = mealView === 'meal-history' ? mealFlow.mealHistory.map(item => `<article class="bs-card"><div class="bs-more"><b>${escapeHtml(item.slot)} · ${escapeHtml(item.memberName)}</b><div class="bs-line"><span>Date and time</span><b>${mealDateTime(item.createdAt)}</b></div><div class="bs-line"><span>Members</span><b>${Number(item.count)}</b></div><div class="bs-line"><span>Menu</span><b>${escapeHtml(item.menu)}</b></div><div class="bs-line"><span>Next meal by</span><b>${escapeHtml(item.nextMemberName || '—')}</b></div></div></article>`).join('') : mealFlow.bazaarHistory.map(item => `<article class="bs-card"><div class="bs-more"><b>${escapeHtml(item.memberName)}${item.for ? ` (for ${escapeHtml(item.for)})` : ''}</b><div class="bs-line"><span>Date and time</span><b>${mealDateTime(item.completedAt)}</b></div>${item.items.map(row => `<div class="bs-line"><span>${escapeHtml(row.name)} · ${Number(row.amount)} ${escapeHtml(row.unit)}</span><b>₹${Number(row.price).toFixed(2)}</b></div>`).join('')}<div class="bs-line"><span>Total amount</span><b>₹${Number(item.total).toFixed(2)}</b></div><div class="bs-line"><span>Next bazaar</span><b>${escapeHtml(item.nextMemberName || '—')}</b></div></div></article>`).join('');
     const todayItems = mealDayState?.bazaar?.items || [];
     const total = todayItems.reduce((sum, item) => sum + Number(item.price || 0), 0);
     const memberNames = new Map(mealFlow.members.map(member => [Number(member.id), member.name]));
     const canAddMeal = mealFlow.phase === 'meal' && Number(currentTurn?.id) === me;
     const sectionTabs = `<div class="bs-tabs meal-section-tabs"><button data-meal-view="meal" class="${mealView.startsWith('meal') ? 'on' : ''}">Meal</button><button data-meal-view="bazaar" class="${mealView.startsWith('bazaar') || mealView === 'your-bazaar' ? 'on' : ''}">Bazaar</button></div>`;
-    const mealTabs = `<div class="bs-tabs meal-options-tabs"><button data-meal-view="meal" class="${mealView === 'meal' ? 'on' : ''}">Meal System Sequence</button><button data-meal-view="meal-add" class="${mealView === 'meal-add' ? 'on' : ''}">Add Today Meal</button><button data-meal-view="meal-history" class="${mealView === 'meal-history' ? 'on' : ''}">Meal History</button></div>`;
+    const mealTabs = `<div class="bs-tabs meal-options-tabs meal-options-meal-tabs"><button data-meal-view="meal" class="${mealView === 'meal' ? 'on' : ''}">Meal System Sequence</button><button data-meal-view="meal-add" class="${mealView === 'meal-add' ? 'on' : ''}">Add Today Meal</button><button data-meal-view="meal-history" class="${mealView === 'meal-history' ? 'on' : ''}">Meal History</button></div>`;
     const bazaarTabs = `<div class="bs-tabs meal-options-tabs"><button data-meal-view="bazaar-add" class="${mealView === 'bazaar-add' ? 'on' : ''}">Add Today Bazaar List</button><button data-meal-view="bazaar-history" class="${mealView === 'bazaar-history' ? 'on' : ''}">Bazaar History</button></div>`;
-    const sequenceRows = `<h3>Meal System Sequence</h3>${mealFlow.sequence.map((member, index) => `<div class="bs-line"><span>${index + 1}. ${escapeHtml(member.name)}</span><span><button class="secondary" data-seq-up="${index}" ${index === 0 ? 'disabled' : ''}>↑</button> <button class="secondary" data-seq-down="${index}" ${index === mealFlow.sequence.length - 1 ? 'disabled' : ''}>↓</button></span></div>`).join('')}<div class="save-row"><button class="save-btn" data-meal-save-sequence>Save sequence</button></div>`;
+    const orderedMembers = mealSequenceDraft?.length ? mealSequenceDraft : (mealFlow.sequence?.length ? mealFlow.sequence : mealFlow.members);
+    const sequenceRows = `<div class="bs-card"><div class="bs-more"><b>Meal and Bazaar sequence</b>${orderedMembers.map((member, index) => {
+      const isTurn = Number(member.id) === Number(mealFlow.handoverToId || (mealFlow.phase === 'bazaar' ? ownerId : currentTurn?.id));
+      const status = isTurn ? mealFlow.handoverToId ? 'Waiting to accept' : mealFlow.phase === 'bazaar' ? 'Bazaar now' : 'Add meal now'
+        : Number(orderedMembers[(Number(mealFlow.turnIndex) + 1) % orderedMembers.length]?.id) === Number(member.id) ? 'Next' : '';
+      return `<div class="bs-line"><span>${index + 1}. ${escapeHtml(member.name)}</span><b>${status}</b></div>`;
+    }).join('')}</div></div><label>Tap members in order to update the sequence</label><div class="bs-chips">${mealFlow.members.map(member => {
+      const index = orderedMembers.findIndex(item => Number(item.id) === Number(member.id));
+      return `<button type="button" data-seq-member="${attr(String(member.id))}" class="${index >= 0 ? 'on' : ''}">${index >= 0 ? `${index + 1}. ` : ''}${escapeHtml(member.name)}</button>`;
+    }).join('')}</div><button class="primary" data-meal-save-sequence>Save sequence</button>`;
+    const mealSlotOptions = ['Lunch', 'Dinner'].filter(slot => !(mealFlow.mealSlots || []).includes(slot));
+    const mealStatus = `<div class="bs-card"><div class="bs-more">${['Lunch', 'Dinner'].map(slot => `<div class="bs-line"><span>${slot}</span><b>${(mealFlow.mealSlots || []).includes(slot) ? 'Added' : 'Not added'}</b></div>`).join('')}</div></div>`;
+    const bazaarList = myBazaar
+      ? `<p>Today Your Bazaar</p><div class="field"><label>Item name</label><input id="bazaarName"></div><div class="form-grid"><div class="field"><label>Amount</label><input id="bazaarAmount" type="number" min="0.01" step="any"></div><div class="field"><label>Unit</label><select id="bazaarUnit"><option>kg</option><option>gm</option><option>litre</option><option>pcs</option></select></div></div><div class="field"><label>Price</label><input id="bazaarPrice" type="number" min="0" step="0.01"></div><button class="primary" data-bazaar-add>Add item</button>${todayItems.length ? `<div class="bs-card"><div class="bs-more">${todayItems.map(item => `<div class="bs-line"><span>${escapeHtml(item.name)}, ${Number(item.amount)} ${escapeHtml(item.unit)}</span><span>₹${Number(item.price).toFixed(2)} ${bazaarListEditing ? `<button class="secondary" data-bazaar-edit="${attr(String(item.id))}">Edit</button> <button class="secondary" data-bazaar-delete="${attr(String(item.id))}">Remove</button>` : ''}</span></div>`).join('')}<div class="bs-line"><b>Total amount</b><b>₹${total.toFixed(2)}</b></div><button class="secondary" data-bazaar-edit-list>${bazaarListEditing ? 'Finish editing' : 'Edit'}</button><button class="bs-done" data-bazaar-complete>Complete</button></div></div>` : '<div class="empty-note">No items added yet.</div>'}`
+      : `<div class="empty-note">${pendingForMe ? 'Accept this Bazaar handover from My Undertaking first.' : !mealFlow.sequence.length ? 'Save the Meal System Sequence first.' : mealFlow.phase === 'meal' ? `${escapeHtml(currentTurn?.name || 'The assigned member')} has to add Lunch and Dinner first.` : `Today is ${escapeHtml(memberNames.get(ownerId) || 'another member')}’s Bazaar.`}</div>`;
     const content = mealView === 'meal'
-      ? `${sectionTabs}${mealTabs}<div class="bs-card"><div class="bs-more"><b>Current meal turn</b><p>${escapeHtml(currentTurn?.name || 'No member')}</p>${myBazaar ? '<button class="bs-done" data-meal-view="your-bazaar">Today Your Bazaar</button>' : ''}${pendingForMe ? '<button class="bs-done" data-meal-accept>Accept Bazaar Handover</button>' : ''}</div></div>${sequenceRows}`
+      ? `${sectionTabs}${mealTabs}${sequenceRows}`
       : mealView === 'meal-add'
-        ? `${sectionTabs}${mealTabs}<p>Meal turn: <b>${escapeHtml(currentTurn?.name || '—')}</b>. The same member gets today’s Bazaar after submitting a meal.</p>${canAddMeal ? `<div class="field"><label>Lunch or Dinner</label><select id="mealSlot"><option>Lunch</option><option>Dinner</option></select></div><div class="field"><label>Number of members</label><input id="mealCount" type="number" min="0" step="1"></div><div class="field"><label>Meal menu</label><textarea id="mealMenu"></textarea></div><button class="primary" data-meal-submit>Submit meal</button>` : '<div class="empty-note">Meal entry opens when it is your turn.</div>'}`
+        ? `${sectionTabs}${mealTabs}<p>Meal turn: <b>${escapeHtml(currentTurn?.name || '—')}</b>. Add Lunch and Dinner before the Bazaar turn starts.</p>${mealStatus}${canAddMeal && mealSlotOptions.length ? `<div class="field"><label>Lunch or Dinner</label><select id="mealSlot"><option value="">Select</option>${mealSlotOptions.map(slot => `<option>${slot}</option>`).join('')}</select></div><div class="field"><label>Number of members for Lunch or Dinner</label><input id="mealCount" type="number" min="1" step="1"></div><div class="field"><label>Lunch or Dinner menu</label><textarea id="mealMenu" maxlength="120"></textarea></div><button class="primary" data-meal-submit>Submit</button>` : mealFlow.phase === 'bazaar' ? `<div class="empty-note">Lunch and Dinner are added. Today Your Bazaar is assigned to ${escapeHtml(memberNames.get(ownerId) || currentUser.name)}.</div>` : '<div class="empty-note">Meal form opens when it is your turn.</div>'}`
         : mealView === 'meal-history' ? `${sectionTabs}${mealTabs}<p>Next member to add a meal and do the Bazaar: <b>${escapeHtml(currentTurn?.name || '—')}</b></p>${historyRows || '<div class="empty-note">No meal history yet.</div>'}`
-          : mealView === 'bazaar' || mealView === 'bazaar-add' ? `${sectionTabs}${bazaarTabs}${mealFlow.phase === 'bazaar' ? `<p>Today Your Bazaar: <b>${escapeHtml(memberNames.get(ownerId) || 'Assigned member')}</b></p>${myBazaar ? `<button class="bs-done" data-meal-view="your-bazaar">Open Your Bazaar</button>` : ''}${pendingForMe ? '<button class="bs-done" data-meal-accept>Accept Bazaar Handover</button>' : ''}` : `<p>Next meal and Bazaar turn: <b>${escapeHtml(currentTurn?.name || '—')}</b></p>`}`
+          : mealView === 'bazaar' ? `${sectionTabs}${bazaarTabs}${mealFlow.phase === 'bazaar' ? `<p>Today Your Bazaar: <b>${escapeHtml(memberNames.get(ownerId) || 'Assigned member')}</b></p>${myBazaar ? '<button class="bs-done" data-meal-view="bazaar-add">Bazaar Done</button>' : ''}${pendingForMe ? '<button class="bs-done" data-meal-accept>Accept Bazaar Handover</button>' : ''}` : `<p>Next meal and Bazaar turn: <b>${escapeHtml(currentTurn?.name || '—')}</b></p>`}`
+            : mealView === 'bazaar-add' ? `${sectionTabs}${bazaarTabs}${bazaarList}`
             : mealView === 'bazaar-history' ? `${sectionTabs}${bazaarTabs}${historyRows || '<div class="empty-note">No bazaar history yet.</div>'}`
-              : mealView === 'your-bazaar' ? `<h2>Today Your Bazaar</h2>${myBazaar ? `<p>Assigned to you. Add the shopping list below or hand it over.</p><div class="field"><label>Item name</label><input id="bazaarName"></div><div class="form-grid"><div class="field"><label>Amount</label><input id="bazaarAmount" type="number" min="0.01" step="any"></div><div class="field"><label>Unit</label><select id="bazaarUnit"><option>kg</option><option>gm</option><option>piece</option><option>packet</option><option>litre</option></select></div></div><div class="field"><label>Price</label><input id="bazaarPrice" type="number" min="0" step="0.01"></div><button class="secondary" data-bazaar-add>Add item</button>${todayItems.map(item => `<div class="bs-line"><span>${escapeHtml(item.name)} · ${Number(item.amount)} ${escapeHtml(item.unit)}</span><span><b>₹${Number(item.price).toFixed(2)}</b> <button class="secondary" data-bazaar-edit="${attr(String(item.id))}">Edit</button> <button class="secondary" data-bazaar-delete="${attr(String(item.id))}">Delete</button></span></div>`).join('')}<div class="bs-line"><b>Total amount</b><b>₹${total.toFixed(2)}</b></div><div class="save-row"><button class="secondary" data-bazaar-handover>Bazaar Handover</button><button class="save-btn" data-bazaar-complete>Bazaar Done</button></div>` : '<div class="empty-note">This Bazaar is assigned to another member.</div>'}` : '';
+              : mealView === 'your-bazaar' ? `<h2>Today Your Bazaar</h2>${myBazaar ? `<div class="bs-card"><div class="bs-more"><b>Today Your Bazaar</b><p>Your turn</p><button class="bs-done" data-meal-view="bazaar-add">Bazaar Done</button>${mealFlow.sequence.length > 1 ? '<button class="bs-done bs-alt" data-bazaar-handover>Bazaar Handover</button>' : ''}</div></div>` : `<div class="empty-note">${pendingForMe ? 'Accept the Bazaar handover in My Undertaking.' : 'It is not your Bazaar turn.'}</div>`}` : '';
     pageShell('Meal System', '', `<div class="bs">${content}</div>`);
     $('contentPage').classList.add('bsw');
     $('contentPage').querySelector('.bs')?.classList.add('meal-system-page');
     $('contentPage').querySelectorAll('[data-meal-view]').forEach(button => button.addEventListener('click', () => renderMealPage(button.dataset.mealView)));
     $('contentPage').querySelector('[data-meal-submit]')?.addEventListener('click', async event => {
-      try { await mealApi('/flow/meal', { method: 'POST', body: JSON.stringify({ slot: $('mealSlot').value, count: $('mealCount').value, menu: $('mealMenu').value }) }); invalidateMealCache(); toast('Meal saved. Your Bazaar is ready.'); renderMealPage('your-bazaar'); }
+      try {
+        const result = await mealApi('/flow/meal', { method: 'POST', body: JSON.stringify({ slot: $('mealSlot').value, count: $('mealCount').value, menu: $('mealMenu').value }) });
+        invalidateMealCache();
+        if (result.phase === 'bazaar') { toast('Lunch and Dinner added. Your Bazaar is ready.'); renderMealPage('your-bazaar'); }
+        else { toast('Meal saved. Add the other meal slot next.'); renderMealPage('meal-add'); }
+      }
       catch (error) { toast(error.message); }
     });
     $('contentPage').querySelector('[data-meal-save-sequence]')?.addEventListener('click', async () => {
-      try { await mealApi('/flow/sequence', { method: 'PUT', body: JSON.stringify({ sequence: mealFlow.sequence.map(member => Number(member.id)) }) }); mealSequenceDraft = null; invalidateMealCache(); toast('Meal and Bazaar sequence saved.'); }
+      try { await mealApi('/flow/sequence', { method: 'PUT', body: JSON.stringify({ sequence: (mealSequenceDraft || mealFlow.sequence).map(member => Number(member.id)) }) }); mealSequenceDraft = null; invalidateMealCache(); toast('Meal and Bazaar sequence saved.'); renderMealPage('meal'); }
       catch (error) { toast(error.message); }
     });
-    $('contentPage').querySelectorAll('[data-seq-up], [data-seq-down]').forEach(button => button.addEventListener('click', () => {
-      const index = Number(button.dataset.seqUp ?? button.dataset.seqDown);
-      const next = index + (button.hasAttribute('data-seq-up') ? -1 : 1);
-      if (next < 0 || next >= mealFlow.sequence.length) return;
-      [mealFlow.sequence[index], mealFlow.sequence[next]] = [mealFlow.sequence[next], mealFlow.sequence[index]];
+    $('contentPage').querySelectorAll('[data-seq-member]').forEach(button => button.addEventListener('click', () => {
+      const memberId = Number(button.dataset.seqMember);
+      const draft = mealSequenceDraft || mealFlow.sequence.map(member => ({ ...member }));
+      const at = draft.findIndex(member => Number(member.id) === memberId);
+      if (at >= 0) draft.splice(at, 1);
+      else {
+        const member = mealFlow.members.find(item => Number(item.id) === memberId);
+        if (member) draft.push({ ...member });
+      }
+      mealSequenceDraft = draft;
       renderMealPage('meal');
     }));
     $('contentPage').querySelector('[data-meal-accept]')?.addEventListener('click', async () => {
@@ -843,8 +874,12 @@
       try { await mealApi(`/${mealDateKey()}/bazaar/items/${encodeURIComponent(button.dataset.bazaarDelete)}`, { method: 'DELETE' }); invalidateMealCache(); renderMealPage('your-bazaar'); }
       catch (error) { toast(error.message); }
     }));
+    $('contentPage').querySelector('[data-bazaar-edit-list]')?.addEventListener('click', () => {
+      bazaarListEditing = !bazaarListEditing;
+      renderMealPage('bazaar-add');
+    });
     $('contentPage').querySelector('[data-bazaar-complete]')?.addEventListener('click', async () => {
-      try { const result = await mealApi('/flow/complete', { method: 'POST' }); invalidateMealCache(); toast(`Bazaar completed. Next turn: ${result.next}`); renderMealPage('meal'); }
+      try { const result = await mealApi('/flow/complete', { method: 'POST' }); invalidateMealCache(); bazaarListEditing = false; toast(`Bazaar completed. Next turn: ${result.next}`); renderMealPage('meal'); }
       catch (error) { toast(error.message); }
     });
     $('contentPage').querySelector('[data-bazaar-handover]')?.addEventListener('click', () => {
@@ -902,6 +937,10 @@
       renderMealPage('meal');
       return;
     }
+    if (page === 'bazaar') {
+      renderMealPage('your-bazaar');
+      return;
+    }
     if (page === 'your-bazaar') {
       renderMealPage('your-bazaar');
       return;
@@ -933,8 +972,9 @@
   function syncBreadcrumbs() {
     const content = $('contentPage');
     if (!content || content.style.display === 'none') return;
-    const title = visiblePageTitle();
-    if (!title) return;
+    const rawTitle = visiblePageTitle();
+    if (!rawTitle) return;
+    const title = rawTitle === 'Tasks History' ? 'Task Manage' : rawTitle;
     const route = activePageRoute || currentPage || title.toLowerCase();
     let baseIndex = breadcrumbs.findIndex((crumb, index) => index > 0 && !crumb.kind && crumb.label === title);
     if (baseIndex >= 0) {
@@ -944,7 +984,9 @@
       breadcrumbs.push({ label: title, route, state: null });
       baseIndex = breadcrumbs.length - 1;
     }
-    const view = activePageView();
+    const view = rawTitle === 'Tasks History'
+      ? { label: 'Tasks History', kind: 'tasks', view: 'history' }
+      : activePageView();
     if (view && view.label && view.label !== title) {
       breadcrumbs = breadcrumbs.slice(0, baseIndex + 1);
       breadcrumbs.push({ label: view.label, route, kind: view.kind, view: view.view });

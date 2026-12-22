@@ -137,6 +137,7 @@ CREATE TABLE IF NOT EXISTS meal_flow_state (
   sequence_json JSON NOT NULL,
   turn_index INT UNSIGNED NOT NULL DEFAULT 0,
   phase ENUM('meal', 'bazaar') NOT NULL DEFAULT 'meal',
+  meal_slots_json JSON NULL,
   bazaar_owner_id BIGINT UNSIGNED NULL,
   handover_by_member_id BIGINT UNSIGNED NULL,
   handover_to_member_id BIGINT UNSIGNED NULL,
@@ -152,8 +153,10 @@ CREATE TABLE IF NOT EXISTS meal_entries (
   member_id BIGINT UNSIGNED NOT NULL,
   member_name VARCHAR(120) NOT NULL,
   meal_slot ENUM('Lunch', 'Dinner') NOT NULL,
+  meal_date CHAR(10) NOT NULL,
   member_count INT UNSIGNED NOT NULL,
   menu TEXT NOT NULL,
+  next_member_name VARCHAR(120) NOT NULL DEFAULT '',
   created_at BIGINT NOT NULL,
   FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
   FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
@@ -166,6 +169,7 @@ CREATE TABLE IF NOT EXISTS bazaar_history (
   member_name VARCHAR(120) NOT NULL,
   items_json JSON NOT NULL,
   total DECIMAL(12,2) NOT NULL,
+  next_member_name VARCHAR(120) NOT NULL DEFAULT '',
   completed_at BIGINT NOT NULL,
   FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
   FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE

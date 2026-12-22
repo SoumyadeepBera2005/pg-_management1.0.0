@@ -8,9 +8,16 @@ const router = Router();
 
 async function ensureMealFlow(conn, roomId) {
   const [rows] = await conn.query('SELECT sequence_json FROM meal_flow_state WHERE room_id = ? LIMIT 1', [roomId]);
-  if (rows.length) return;
   const [members] = await conn.query('SELECT id, name FROM members WHERE room_id = ? ORDER BY schedule_order, id', [roomId]);
-  await conn.query('INSERT INTO meal_flow_state (room_id, sequence_json) VALUES (?, ?)', [roomId, JSON.stringify(members.map(m => ({ id: Number(m.id), name: m.name })))]);
+  const defaultSequence = members.map(m => ({ id: Number(m.id), name: m.name }));
+  if (!rows.length) {
+    await conn.query('INSERT INTO meal_flow_state (room_id, sequence_json) VALUES (?, ?)', [roomId, JSON.stringify(defaultSequence)]);
+    return;
+  }
+  const saved = typeof rows[0].sequence_json === 'object' ? rows[0].sequence_json : JSON.parse(rows[0].sequence_json || '[]');
+  if (!Array.isArray(saved) || !saved.length) {
+    await conn.query('UPDATE meal_flow_state SET sequence_json = ?, turn_index = 0 WHERE room_id = ?', [JSON.stringify(defaultSequence), roomId]);
+  }
 }
 
 router.get('/flow', requireAuth, async (req, res, next) => {
@@ -20,10 +27,11 @@ router.get('/flow', requireAuth, async (req, res, next) => {
     await ensureMealFlow(conn, req.auth.roomId);
     const [[state]] = await conn.query('SELECT * FROM meal_flow_state WHERE room_id = ?', [req.auth.roomId]);
     const [members] = await conn.query('SELECT id, name FROM members WHERE room_id = ? ORDER BY schedule_order, id', [req.auth.roomId]);
-    const [mealRows] = await conn.query('SELECT id, member_name AS memberName, meal_slot AS slot, member_count AS count, menu, created_at AS createdAt FROM meal_entries WHERE room_id = ? ORDER BY created_at DESC, id DESC', [req.auth.roomId]);
-    const [bazaarRows] = await conn.query('SELECT id, member_name AS memberName, items_json AS items, total, completed_at AS completedAt FROM bazaar_history WHERE room_id = ? ORDER BY completed_at DESC, id DESC', [req.auth.roomId]);
+    const [mealRows] = await conn.query('SELECT id, member_name AS memberName, meal_slot AS slot, member_count AS count, menu, next_member_name AS nextMemberName, created_at AS createdAt FROM meal_entries WHERE room_id = ? ORDER BY created_at DESC, id DESC', [req.auth.roomId]);
+    const [bazaarRows] = await conn.query('SELECT id, member_name AS memberName, items_json AS items, total, next_member_name AS nextMemberName, completed_at AS completedAt FROM bazaar_history WHERE room_id = ? ORDER BY completed_at DESC, id DESC', [req.auth.roomId]);
     const parse = value => typeof value === 'object' && value !== null ? value : JSON.parse(value || '[]');
     res.json({ sequence: parse(state.sequence_json), turnIndex: Number(state.turn_index), phase: state.phase,
+      mealSlots: state.meal_slots_json ? parse(state.meal_slots_json) : [],
       ownerId: state.bazaar_owner_id ? Number(state.bazaar_owner_id) : null,
       handoverById: state.handover_by_member_id ? Number(state.handover_by_member_id) : null,
       handoverToId: state.handover_to_member_id ? Number(state.handover_to_member_id) : null,
@@ -36,15 +44,26 @@ router.put('/flow/sequence', requireAuth, async (req, res, next) => {
     const sequence = Array.isArray(req.body?.sequence) ? req.body.sequence.map(Number) : [];
     const [members] = await pool.query('SELECT id FROM members WHERE room_id = ?', [req.auth.roomId]);
     const valid = new Set(members.map(m => Number(m.id)));
-    if (!sequence.length || new Set(sequence).size !== sequence.length || sequence.some(id => !valid.has(id))) return res.status(400).json({ error: 'Choose every current member once in the turn order.' });
+    if (!sequence.length || new Set(sequence).size !== sequence.length || sequence.some(id => !valid.has(id))) return res.status(400).json({ error: 'Choose at least one current member once in the turn order.' });
     const conn = await pool.getConnection();
     try {
       await ensureMealFlow(conn, req.auth.roomId);
+      const [[flow]] = await conn.query('SELECT sequence_json, turn_index FROM meal_flow_state WHERE room_id = ? FOR UPDATE', [req.auth.roomId]);
+      const oldSequence = typeof flow.sequence_json === 'object' ? flow.sequence_json : JSON.parse(flow.sequence_json);
+      const oldTurnId = Number(oldSequence[Number(flow.turn_index) % Math.max(1, oldSequence.length)]?.id);
+      const nextTurnIndex = sequence.includes(oldTurnId) ? sequence.indexOf(oldTurnId) : 0;
       const namesById = new Map(members.map(m => [Number(m.id), '']));
       const [nameRows] = await conn.query('SELECT id, name FROM members WHERE room_id = ?', [req.auth.roomId]);
       nameRows.forEach(m => namesById.set(Number(m.id), m.name));
       const names = sequence.map(id => ({ id, name: namesById.get(id) }));
-      await conn.query('UPDATE meal_flow_state SET sequence_json = ?, turn_index = turn_index % ? WHERE room_id = ?', [JSON.stringify(names), names.length, req.auth.roomId]);
+      await conn.query(`UPDATE meal_flow_state SET sequence_json = ?, turn_index = ?,
+        phase = IF(? = 1 AND phase = 'bazaar', 'meal', phase),
+        meal_slots_json = IF(? = 1, JSON_ARRAY(), meal_slots_json),
+        bazaar_owner_id = IF(? = 1, NULL, bazaar_owner_id),
+        handover_by_member_id = IF(? = 1, NULL, handover_by_member_id),
+        handover_to_member_id = IF(? = 1, NULL, handover_to_member_id)
+        WHERE room_id = ?`, [JSON.stringify(names), nextTurnIndex, sequence.includes(oldTurnId) ? 0 : 1, sequence.includes(oldTurnId) ? 0 : 1,
+        sequence.includes(oldTurnId) ? 0 : 1, sequence.includes(oldTurnId) ? 0 : 1, sequence.includes(oldTurnId) ? 0 : 1, req.auth.roomId]);
       res.json({ ok: true });
     } finally { conn.release(); }
   } catch (err) { next(err); }
@@ -54,7 +73,7 @@ router.post('/flow/meal', requireAuth, async (req, res, next) => {
   const slot = req.body?.slot === 'Dinner' ? 'Dinner' : req.body?.slot === 'Lunch' ? 'Lunch' : '';
   const count = Number(req.body?.count);
   const menu = String(req.body?.menu || '').trim();
-  if (!slot || !Number.isInteger(count) || count < 0 || !menu) return res.status(400).json({ error: 'Choose Lunch or Dinner and enter the number of members and menu.' });
+  if (!slot || !Number.isInteger(count) || count < 1 || !menu) return res.status(400).json({ error: 'Choose Lunch or Dinner and enter at least one member and a menu.' });
   let conn;
   try {
     conn = await pool.getConnection(); await conn.beginTransaction(); await ensureMealFlow(conn, req.auth.roomId);
@@ -62,11 +81,16 @@ router.post('/flow/meal', requireAuth, async (req, res, next) => {
     const seq = typeof state.sequence_json === 'object' ? state.sequence_json : JSON.parse(state.sequence_json);
     const current = seq[Number(state.turn_index) % seq.length];
     if (state.phase !== 'meal' || Number(current?.id) !== Number(req.auth.memberId)) { await conn.rollback(); return res.status(403).json({ error: `It is ${current?.name || 'another member'}'s meal turn.` }); }
+    const slots = state.meal_slots_json ? (typeof state.meal_slots_json === 'object' ? state.meal_slots_json : JSON.parse(state.meal_slots_json)) : [];
+    if (slots.includes(slot)) { await conn.rollback(); return res.status(409).json({ error: `${slot} has already been added for this turn.` }); }
+    const nextSlots = [...slots, slot];
+    const nextPhase = nextSlots.length >= 2 ? 'bazaar' : 'meal';
+    const nextMealMember = nextSlots.length >= 2 ? seq[(Number(state.turn_index) + 1) % seq.length]?.name || '' : current.name;
     const at = Date.now();
-    await conn.query('INSERT INTO meal_entries (room_id, member_id, member_name, meal_slot, member_count, menu, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [req.auth.roomId, req.auth.memberId, req.auth.memberName, slot, count, menu, at]);
-    await conn.query('UPDATE meal_flow_state SET phase = \'bazaar\', bazaar_owner_id = ?, handover_by_member_id = NULL, handover_to_member_id = NULL WHERE room_id = ?', [req.auth.memberId, req.auth.roomId]);
+    await conn.query('INSERT INTO meal_entries (room_id, member_id, member_name, meal_slot, meal_date, member_count, menu, next_member_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [req.auth.roomId, req.auth.memberId, req.auth.memberName, slot, todayKey(), count, menu, nextMealMember, at]);
+    await conn.query('UPDATE meal_flow_state SET meal_slots_json = ?, phase = ?, bazaar_owner_id = ?, handover_by_member_id = NULL, handover_to_member_id = NULL WHERE room_id = ?', [JSON.stringify(nextSlots), nextPhase, req.auth.memberId, req.auth.roomId]);
     await addNotification(conn, req.auth.roomId, `${req.auth.memberName} added ${slot.toLowerCase()} meal`, [req.auth.memberName]);
-    await conn.commit(); res.status(201).json({ ok: true, phase: 'bazaar' });
+    await conn.commit(); res.status(201).json({ ok: true, phase: nextPhase, addedSlots: nextSlots });
   } catch (err) { if (conn) await conn.rollback().catch(() => {}); next(err); } finally { if (conn) conn.release(); }
 });
 
@@ -77,6 +101,10 @@ router.post('/flow/handover', requireAuth, async (req, res, next) => {
     conn = await pool.getConnection(); await conn.beginTransaction(); await ensureMealFlow(conn, req.auth.roomId);
     const [[state]] = await conn.query('SELECT * FROM meal_flow_state WHERE room_id = ? FOR UPDATE', [req.auth.roomId]);
     if (state.phase !== 'bazaar' || Number(state.bazaar_owner_id) !== Number(req.auth.memberId) || !targetId || targetId === Number(req.auth.memberId)) { await conn.rollback(); return res.status(403).json({ error: 'This bazaar is not assigned to you or the selected member is invalid.' }); }
+    const sequence = typeof state.sequence_json === 'object' ? state.sequence_json : JSON.parse(state.sequence_json);
+    const assignedIndex = sequence.findIndex(member => Number(member.id) === Number(req.auth.memberId));
+    const nextMemberId = assignedIndex < 0 || !sequence.length ? 0 : Number(sequence[(assignedIndex + 1) % sequence.length].id);
+    if (targetId !== nextMemberId) { await conn.rollback(); return res.status(400).json({ error: 'Bazaar can only be handed over to the next member in the sequence.' }); }
     const [targets] = await conn.query('SELECT id FROM members WHERE id = ? AND room_id = ?', [targetId, req.auth.roomId]);
     if (!targets.length) { await conn.rollback(); return res.status(404).json({ error: 'Member not found.' }); }
     await conn.query('UPDATE meal_flow_state SET handover_by_member_id = ?, handover_to_member_id = ? WHERE room_id = ?', [req.auth.memberId, targetId, req.auth.roomId]);
@@ -105,12 +133,13 @@ router.post('/flow/complete', requireAuth, async (req, res, next) => {
     const [items] = await conn.query('SELECT name, category, amount, unit, price FROM bazaar_items WHERE meal_day_id = ? ORDER BY sort_order, id', [days[0].id]);
     if (!items.length) { await conn.rollback(); return res.status(400).json({ error: 'Add at least one bazaar item first.' }); }
     const total = items.reduce((sum, item) => sum + Number(item.price), 0); const at = Date.now();
-    await conn.query('INSERT INTO bazaar_history (room_id, member_id, member_name, items_json, total, completed_at) VALUES (?, ?, ?, ?, ?, ?)', [req.auth.roomId, req.auth.memberId, req.auth.memberName, JSON.stringify(items), total, at]);
-    await conn.query('DELETE FROM bazaar_items WHERE meal_day_id = ?', [days[0].id]);
     const seq = typeof state.sequence_json === 'object' ? state.sequence_json : JSON.parse(state.sequence_json);
     const nextIndex = (Number(state.turn_index) + 1) % Math.max(1, seq.length);
-    await conn.query('UPDATE meal_flow_state SET turn_index = ?, phase = \'meal\', bazaar_owner_id = NULL, handover_by_member_id = NULL, handover_to_member_id = NULL WHERE room_id = ?', [nextIndex, req.auth.roomId]);
-    await conn.commit(); res.json({ ok: true, next: seq[nextIndex]?.name || '' });
+    const nextName = seq[nextIndex]?.name || '';
+    await conn.query('INSERT INTO bazaar_history (room_id, member_id, member_name, items_json, total, next_member_name, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [req.auth.roomId, req.auth.memberId, req.auth.memberName, JSON.stringify(items), total, nextName, at]);
+    await conn.query('DELETE FROM bazaar_items WHERE meal_day_id = ?', [days[0].id]);
+    await conn.query('UPDATE meal_flow_state SET turn_index = ?, phase = \'meal\', meal_slots_json = JSON_ARRAY(), bazaar_owner_id = NULL, handover_by_member_id = NULL, handover_to_member_id = NULL WHERE room_id = ?', [nextIndex, req.auth.roomId]);
+    await conn.commit(); res.json({ ok: true, next: nextName });
   } catch (err) { if (conn) await conn.rollback().catch(() => {}); next(err); } finally { if (conn) conn.release(); }
 });
 
