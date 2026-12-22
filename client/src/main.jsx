@@ -38,7 +38,7 @@ export function App() {
           doc.head.append(style);
           const script = doc.createElement('script');
           script.id = 'upkeep-flow-overrides';
-          script.src = '/upkeep-flow-overrides.js?v=20261222-bill-history-cycle-v28';
+          script.src = '/upkeep-flow-overrides.js?v=20261223-rules-format-v29';
           doc.body.append(script);
         }}
       />

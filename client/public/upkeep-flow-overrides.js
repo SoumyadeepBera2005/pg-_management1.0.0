@@ -341,10 +341,10 @@
   async function refreshVisibleRulesPage() {
     if (rulesRefreshBusy || !apiToken() || rulesPageTab !== 'view' || $('contentPage')?.querySelector('h1')?.textContent !== 'Rule Inform') return;
     rulesRefreshBusy = true;
-    const previous = JSON.stringify(rulesPageItems);
     try {
       await loadRulesPageItems();
-      if (previous !== JSON.stringify(rulesPageItems) && rulesPageTab === 'view') renderRulesPage('view');
+      // Refresh the cached list without changing or re-rendering another
+      // member's current screen. The page loads fresh rules when opened again.
     } catch (error) {
       console.warn('Could not refresh community rules:', error);
     } finally {
@@ -612,7 +612,7 @@
       const editing = String(editingRuleId) === String(rule.id);
       const content = editing
         ? `<div class="field"><label for="editRuleTitle">Rule title</label><input id="editRuleTitle" maxlength="160" value="${attr(rule.title || '')}"></div><div class="field"><label for="editRuleDetails">Rule details</label><textarea id="editRuleDetails" maxlength="5000">${escapeHtml(rule.details || '')}</textarea></div><div class="save-row"><button type="button" class="secondary" data-rule-cancel>Cancel</button><button type="button" class="save-btn" data-rule-save="${attr(String(rule.id))}">Save</button></div>`
-        : `<b><span class="rule-number">${index + 1}.</span> ${escapeHtml(rule.title || 'Rule')}</b><p>${escapeHtml(rule.details || '')}</p>${isAdmin ? `<div class="save-row"><button type="button" class="secondary" data-rule-edit="${attr(String(rule.id))}">Edit</button><button type="button" class="secondary" data-rule-delete="${attr(String(rule.id))}">Delete</button></div>` : ''}`;
+        : `<b><span class="rule-number">${index + 1}.</span> ${escapeHtml(rule.title || 'Rule')}</b><p style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(rule.details || '')}</p>${isAdmin ? `<div class="save-row"><button type="button" class="secondary" data-rule-edit="${attr(String(rule.id))}">Edit</button><button type="button" class="secondary" data-rule-delete="${attr(String(rule.id))}">Delete</button></div>` : ''}`;
       return `<article class="bs-card"><div class="bs-more" style="border:0;padding:14px 16px;overflow-wrap:anywhere">${content}</div></article>`;
     }).join('');
     const body = rulesPageTab === 'add' && isAdmin
