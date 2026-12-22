@@ -909,6 +909,87 @@
     return previousFeatureRenderer(page);
   };
 
+  let breadcrumbs = [{ label: 'Home', route: 'home', state: null }];
+  let breadcrumbRenderQueued = false;
+  function visiblePageTitle() {
+    return $('contentPage')?.querySelector('.bs-bar h1')?.textContent.trim()
+      || $('contentPage')?.querySelector('.page-heading')?.textContent.trim() || '';
+  }
+  function activePageView() {
+    const mealTab = $('contentPage')?.querySelector('.meal-options-tabs .on');
+    const mealSection = $('contentPage')?.querySelector('.meal-section-tabs .on');
+    if (mealTab) return { label: mealTab.textContent.trim(), kind: 'meal', view: mealTab.dataset.mealView };
+    if (mealSection) return { label: mealSection.textContent.trim(), kind: 'meal', view: mealSection.dataset.mealView };
+    const taskTab = $('contentPage')?.querySelector('[data-upkeep-task-tab].on');
+    if (taskTab) return { label: taskTab.textContent.trim(), kind: 'tasks', view: taskTab.dataset.upkeepTaskTab };
+    const ruleTab = $('contentPage')?.querySelector('[data-rule-tab].on');
+    if (ruleTab) return { label: ruleTab.textContent.trim(), kind: 'rules', view: ruleTab.dataset.ruleTab };
+    const reportTab = $('contentPage')?.querySelector('[data-report-tab].on');
+    if (reportTab) return { label: reportTab.textContent.trim(), kind: 'report', view: reportTab.dataset.reportTab };
+    const billTab = $('contentPage')?.querySelector('[data-tab].on');
+    if (billTab) return { label: billTab.textContent.trim(), kind: 'shared', view: billTab.dataset.tab };
+    return null;
+  }
+  function syncBreadcrumbs() {
+    const content = $('contentPage');
+    if (!content || content.style.display === 'none') return;
+    const title = visiblePageTitle();
+    if (!title) return;
+    const route = activePageRoute || currentPage || title.toLowerCase();
+    let baseIndex = breadcrumbs.findIndex((crumb, index) => index > 0 && !crumb.kind && crumb.label === title);
+    if (baseIndex >= 0) {
+      breadcrumbs = breadcrumbs.slice(0, baseIndex + 1);
+      breadcrumbs[baseIndex].route = route;
+    } else {
+      breadcrumbs.push({ label: title, route, state: null });
+      baseIndex = breadcrumbs.length - 1;
+    }
+    const view = activePageView();
+    if (view && view.label && view.label !== title) {
+      breadcrumbs = breadcrumbs.slice(0, baseIndex + 1);
+      breadcrumbs.push({ label: view.label, route, kind: view.kind, view: view.view });
+    }
+    content.querySelectorAll('.page-back, .bs-back, #returnHome').forEach(button => button.remove());
+    const navSignature = JSON.stringify(breadcrumbs.map(crumb => [crumb.label, crumb.route, crumb.kind || '', crumb.view || '']));
+    const navHtml = breadcrumbs.map((crumb, index) => `<button type="button" data-breadcrumb-index="${index}" ${index === breadcrumbs.length - 1 ? 'aria-current="page"' : ''}>${escapeHtml(crumb.label)}</button>${index < breadcrumbs.length - 1 ? '<span aria-hidden="true">›</span>' : ''}`).join('');
+    let nav = content.querySelector('.upkeep-breadcrumbs');
+    if (nav && nav.dataset.signature === navSignature) return;
+    if (!nav) {
+      nav = document.createElement('nav');
+      nav.className = 'upkeep-breadcrumbs';
+      nav.setAttribute('aria-label', 'Breadcrumb');
+      content.prepend(nav);
+    }
+    nav.innerHTML = navHtml;
+    nav.dataset.signature = navSignature;
+    nav.querySelectorAll('[data-breadcrumb-index]').forEach(button => button.addEventListener('click', () => {
+      const index = Number(button.dataset.breadcrumbIndex);
+      if (index >= breadcrumbs.length - 1) return;
+      const target = breadcrumbs[index];
+      breadcrumbs = breadcrumbs.slice(0, index + 1);
+      if (target.route === 'home') {
+        activePageRoute = null;
+        pageBackStack.length = 0;
+        originalGoHome();
+        return;
+      }
+      activePageRoute = target.route;
+      if (target.kind === 'meal') renderMealPage(target.view || 'meal');
+      else if (target.kind === 'tasks') renderSharedList('mytasks', target.view);
+      else if (target.kind === 'shared') renderSharedList(target.route === 'bill' ? 'bills' : target.route, target.view);
+      else if (target.kind === 'rules') renderRulesPage(target.view);
+      else if (target.kind === 'report') renderReportPage(target.view);
+      else if (target.route === 'your-bazaar') renderMealPage('your-bazaar');
+      else openPage(target.route);
+    }));
+  }
+  const breadcrumbObserver = new MutationObserver(() => {
+    if (breadcrumbRenderQueued) return;
+    breadcrumbRenderQueued = true;
+    queueMicrotask(() => { breadcrumbRenderQueued = false; syncBreadcrumbs(); });
+  });
+  breadcrumbObserver.observe($('contentPage'), { childList: true });
+
   document.addEventListener('click', async event => {
     const startHandover = event.target.closest('[data-upkeep-task-handover]');
     const sendHandover = event.target.closest('[data-upkeep-delegate-done]');
@@ -1230,13 +1311,16 @@
     }
   }
 
+  const requestPhoneNotificationPermission = () => window.parent !== window && typeof window.parent.UPKEEP_REQUEST_NOTIFICATION_PERMISSION === 'function'
+    ? window.parent.UPKEEP_REQUEST_NOTIFICATION_PERMISSION()
+    : Notification.requestPermission();
   async function enablePhoneNotifications(button, permissionPromise = null) {
     if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
       button.textContent = 'Phone notifications unavailable';
       return;
     }
     try {
-      const permission = permissionPromise ? await permissionPromise : await Notification.requestPermission();
+      const permission = permissionPromise ? await permissionPromise : await requestPhoneNotificationPermission();
       if (permission !== 'granted') {
         if (button) button.textContent = 'Phone notifications not enabled';
         return;
@@ -1244,10 +1328,18 @@
       const keyResponse = await fetch(apiUrl('/api/push/vapid-public-key'));
       const keyResult = await keyResponse.json();
       if (!keyResponse.ok || !keyResult.publicKey) throw new Error('Push notifications are not configured on the server.');
-      const registration = await navigator.serviceWorker.register('/sw-push.js');
+      const registration = await navigator.serviceWorker.register('/sw-push.js', { scope: '/' });
+      await navigator.serviceWorker.ready;
       const encodedKey = keyResult.publicKey.replace(/-/g, '+').replace(/_/g, '/');
       const applicationServerKey = Uint8Array.from(atob(encodedKey.padEnd(Math.ceil(encodedKey.length / 4) * 4, '=')), char => char.charCodeAt(0));
-      const subscription = await registration.pushManager.getSubscription() || await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
+      let subscription = await registration.pushManager.getSubscription();
+      const oldKeyValue = subscription?.options?.applicationServerKey;
+      const oldKey = oldKeyValue ? new Uint8Array(oldKeyValue) : null;
+      if (subscription && oldKey && (oldKey.length !== applicationServerKey.length || oldKey.some((value, index) => value !== applicationServerKey[index]))) {
+        await subscription.unsubscribe();
+        subscription = null;
+      }
+      subscription ||= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
       const response = await fetch(apiUrl('/api/push/subscribe'), {
         method: 'POST', headers: apiHeaders(), body: JSON.stringify(subscription),
       });
@@ -1287,7 +1379,7 @@
   $('startLogin').replaceWith(startButton);
   startButton.addEventListener('click', () => {
     if ('Notification' in window && Notification.permission === 'default') {
-      pendingNotificationPermission = Notification.requestPermission();
+      pendingNotificationPermission = requestPhoneNotificationPermission();
     }
     currentCommunity = '';
     $('loginForm').reset();
@@ -1377,7 +1469,7 @@
     // Notification permission must be requested from a user action. Start it
     // directly from the Login tap, then save the push subscription after auth.
     const permissionPromise = pendingNotificationPermission || ('Notification' in window && Notification.permission === 'default'
-      ? Notification.requestPermission()
+      ? requestPhoneNotificationPermission()
       : Promise.resolve('Notification' in window ? Notification.permission : 'unsupported'));
     pendingNotificationPermission = null;
 

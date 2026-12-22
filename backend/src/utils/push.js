@@ -12,7 +12,14 @@ export function getVapidPublicKey() {
 }
 
 async function deliverToSubscriptions(conn, rows, payload) {
-  if (!PUBLIC_KEY || !PRIVATE_KEY || !rows.length) return;
+  if (!PUBLIC_KEY || !PRIVATE_KEY) {
+    console.error('Web push delivery skipped: VAPID keys are not configured.');
+    return;
+  }
+  if (!rows.length) {
+    console.warn('Web push delivery skipped: no subscriptions found for recipient.');
+    return;
+  }
   const body = JSON.stringify(payload);
 
   await Promise.allSettled(
@@ -23,9 +30,11 @@ async function deliverToSubscriptions(conn, rows, payload) {
             endpoint: sub.endpoint,
             keys: { p256dh: sub.p256dh, auth: sub.auth },
           },
-          body
+          body,
+          { TTL: 3600, urgency: 'high' }
         );
       } catch (err) {
+        console.error('Web push delivery failed:', { statusCode: err?.statusCode, message: err?.message });
         if (err?.statusCode === 404 || err?.statusCode === 410) {
           await conn.query('DELETE FROM push_subscriptions WHERE id = ?', [sub.id]).catch(() => {});
         }
