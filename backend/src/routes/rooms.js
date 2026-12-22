@@ -34,6 +34,47 @@ router.patch('/rooms/current/address', requireAuth, requireAdmin, async (req, re
   }
 });
 
+router.put('/rooms/current/owner', requireAuth, async (req, res, next) => {
+  const owner = {
+    name: String(req.body?.name ?? '').trim().slice(0, 120),
+    phone: String(req.body?.phone ?? '').trim().slice(0, 15),
+    whatsapp: String(req.body?.whatsapp ?? '').trim().slice(0, 15),
+    email: String(req.body?.email ?? '').trim().slice(0, 160),
+    address: String(req.body?.address ?? '').trim(),
+  };
+  if (!owner.name || !owner.phone || !owner.whatsapp) {
+    return res.status(400).json({ error: 'Owner name, contact number, and WhatsApp number are required.' });
+  }
+  if (!/^\d{10}$/.test(owner.phone) || !/^\d{10}$/.test(owner.whatsapp)) {
+    return res.status(400).json({ error: 'Contact and WhatsApp numbers must be 10 digits.' });
+  }
+
+  let conn;
+  try {
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    const isEdit = req.body?.mode === 'edit';
+    const [result] = await conn.query(
+      `UPDATE rooms SET owner_name = ?, owner_contact = ?, owner_whatsapp = ?, owner_email = ?, owner_address = ?
+       WHERE id = ? ${isEdit ? '' : "AND owner_name = ''"}`,
+      [owner.name, owner.phone, owner.whatsapp, owner.email, owner.address, req.auth.roomId]
+    );
+    if (!isEdit && !result.affectedRows) {
+      await conn.rollback();
+      const state = await hydrateRoom(conn, req.auth.roomId);
+      return res.status(409).json({ error: 'Owner details have already been added.', state });
+    }
+    await conn.commit();
+    const state = await hydrateRoom(conn, req.auth.roomId);
+    return res.json({ state });
+  } catch (err) {
+    if (conn) await conn.rollback().catch(() => {});
+    return next(err);
+  } finally {
+    if (conn) conn.release();
+  }
+});
+
 router.put('/schedule', requireAuth, requireAdmin, async (req, res, next) => {
   const seq = Array.isArray(req.body?.seq) ? req.body.seq : [];
   const currentIndex = Math.max(0, Number(req.body?.currentIndex || 0));

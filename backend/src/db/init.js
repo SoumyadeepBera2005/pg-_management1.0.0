@@ -27,6 +27,22 @@ export async function initDatabase() {
     );
     await conn.query(`USE \`${dbName}\``);
 
+    const [ownerDetailColumns] = await conn.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'rooms'
+         AND COLUMN_NAME IN ('owner_whatsapp', 'owner_email', 'owner_address')`, [dbName]
+    );
+    const existingOwnerDetailColumns = new Set(ownerDetailColumns.map(column => column.COLUMN_NAME));
+    if (!existingOwnerDetailColumns.has('owner_whatsapp')) {
+      await conn.query("ALTER TABLE rooms ADD COLUMN owner_whatsapp VARCHAR(15) NOT NULL DEFAULT '' AFTER owner_contact");
+    }
+    if (!existingOwnerDetailColumns.has('owner_email')) {
+      await conn.query("ALTER TABLE rooms ADD COLUMN owner_email VARCHAR(160) NOT NULL DEFAULT '' AFTER owner_whatsapp");
+    }
+    if (!existingOwnerDetailColumns.has('owner_address')) {
+      await conn.query('ALTER TABLE rooms ADD COLUMN owner_address TEXT NULL AFTER owner_email');
+    }
+
     const sql = await fs.readFile(path.join(__dirname, 'schema.sql'), 'utf8');
     const statements = sql
       .split(/;\s*\r?\n/)

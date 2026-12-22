@@ -234,6 +234,13 @@ export async function hydrateRoom(conn, roomId) {
       name: r.name,
       owner: r.owner_name,
       ownerContact: r.owner_contact,
+      ownerDetails: {
+        name: r.owner_name || '',
+        phone: r.owner_contact || '',
+        whatsapp: r.owner_whatsapp || '',
+        email: r.owner_email || '',
+        address: r.owner_address || '',
+      },
       address: r.address,
       admin: r.admin_name || '',
       creatorName: r.creator_name,

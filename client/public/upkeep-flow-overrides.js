@@ -1046,6 +1046,18 @@
     if (billTab) return { label: billTab.textContent.trim(), kind: 'shared', view: billTab.dataset.tab };
     return null;
   }
+  function fitBreadcrumbText(nav) {
+    const children = [...nav.children];
+    const buttons = children.filter(child => child.matches('button'));
+    if (!buttons.length) return;
+    for (let size = 13; size >= 9; size -= 0.5) {
+      nav.style.fontSize = `${size}px`;
+      buttons.forEach(button => { button.style.fontSize = `${size}px`; });
+      const gap = Number.parseFloat(getComputedStyle(nav).columnGap) || 0;
+      const required = children.reduce((width, child) => width + Math.max(child.scrollWidth, child.getBoundingClientRect().width), 0) + gap * Math.max(0, children.length - 1);
+      if (required <= nav.clientWidth + 1) break;
+    }
+  }
   function syncBreadcrumbs() {
     const content = $('contentPage');
     if (!content || content.style.display === 'none') return;
@@ -1079,7 +1091,10 @@
     const navSignature = JSON.stringify(breadcrumbs.map(crumb => [crumb.label, crumb.route, crumb.kind || '', crumb.view || '']));
     const navHtml = breadcrumbs.map((crumb, index) => `<button type="button" data-breadcrumb-index="${index}" ${index === breadcrumbs.length - 1 ? 'aria-current="page"' : ''}>${escapeHtml(crumb.label)}</button>${index < breadcrumbs.length - 1 ? '<span aria-hidden="true">&#8250;</span>' : ''}`).join('');
     let nav = content.querySelector('.upkeep-breadcrumbs');
-    if (nav && nav.dataset.signature === navSignature) return;
+    if (nav && nav.dataset.signature === navSignature) {
+      fitBreadcrumbText(nav);
+      return;
+    }
     if (!nav) {
       nav = document.createElement('nav');
       nav.className = 'upkeep-breadcrumbs';
@@ -1088,6 +1103,7 @@
     }
     nav.innerHTML = navHtml;
     nav.dataset.signature = navSignature;
+    fitBreadcrumbText(nav);
     nav.querySelectorAll('[data-breadcrumb-index]').forEach(button => button.addEventListener('click', () => {
       const index = Number(button.dataset.breadcrumbIndex);
       if (index >= breadcrumbs.length - 1) return;
@@ -1619,6 +1635,7 @@
       }
       community.token = room.token;
       community.location = room.address || '';
+      community.owner = room.ownerDetails || community.owner || {};
       community.admin = {
         name: room.admin || name,
         phone: result.state.members.find(member => member.name === room.admin)?.contact || phone,
@@ -1817,6 +1834,7 @@
         }
         community.token = room.token;
         community.location = room.address || '';
+        community.owner = room.ownerDetails || community.owner || {};
         community.admin = { name: room.admin || '', phone: roomState.members.find(item => item.name === room.admin)?.contact || '' };
         community.members = roomState.members.map(item => ({
           name: item.name,
@@ -1997,6 +2015,78 @@
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && apiToken()) beginChatPolling();
   });
+  const ownerHasDetails = owner => Boolean(owner && [owner.name, owner.phone, owner.whatsapp, owner.email, owner.address].some(value => String(value || '').trim()));
+  const applyOwnerState = state => {
+    if (!state?.room) return;
+    const db = readDb();
+    const community = db.communities.find(item => item.key === communityKey());
+    if (!community) return;
+    community.owner = state.room.ownerDetails || {
+      name: state.room.owner || '', phone: state.room.ownerContact || '', whatsapp: '', email: '', address: '',
+    };
+    writeDb(db);
+  };
+  const baseRenderOwner = renderOwner;
+  renderOwner = function (...args) {
+    const result = baseRenderOwner.apply(this, args);
+    if (apiToken()) {
+      fetch(apiUrl('/api/rooms/current'), { headers: apiHeaders() })
+        .then(readApiJson)
+        .then(state => {
+          const remoteOwner = state.room?.ownerDetails;
+          if (!remoteOwner) return;
+          const db = readDb();
+          const community = db.communities.find(item => item.key === communityKey());
+          if (!community) return;
+          const current = JSON.stringify(community.owner || {});
+          if (current !== JSON.stringify(remoteOwner)) {
+            applyOwnerState(state);
+            if ($('contentPage')?.querySelector('#ownerEdit, #saveOwner')) baseRenderOwner();
+          }
+        })
+        .catch(error => console.warn('Could not refresh shared owner details:', error));
+    }
+    return result;
+  };
+  document.addEventListener('click', async event => {
+    const save = event.target.closest('#saveOwner');
+    if (!save) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const owner = {
+      name: $('oName')?.value.trim() || '',
+      phone: $('oPhone')?.value.trim() || '',
+      whatsapp: $('oWhatsapp')?.value.trim() || '',
+      email: $('oEmail')?.value.trim() || '',
+      address: $('oAddress')?.value.trim() || '',
+    };
+    if (!owner.name || !/^\d{10}$/.test(owner.phone) || !/^\d{10}$/.test(owner.whatsapp)) {
+      toast('Enter the owner name and valid 10-digit contact and WhatsApp numbers');
+      return;
+    }
+    const previousOwner = getCommunity().owner || {};
+    save.disabled = true;
+    try {
+      const response = await fetch(apiUrl('/api/rooms/current/owner'), {
+        method: 'PUT', headers: apiHeaders(),
+        body: JSON.stringify({ ...owner, mode: ownerHasDetails(previousOwner) ? 'edit' : 'create' }),
+      });
+      const result = await readApiJson(response);
+      if (!response.ok) {
+        if (result.state) applyOwnerState(result.state);
+        renderOwner();
+        throw new Error(result.error || 'Owner details could not be saved.');
+      }
+      applyOwnerState(result.state);
+      toast('Owner details saved');
+      notify('Owner details updated', currentUser.name + ' saved owner details');
+      renderOwner();
+    } catch (error) {
+      toast(error.message || 'Owner details could not be saved');
+    } finally {
+      save.disabled = false;
+    }
+  }, true);
   const prefetchMealSystem = () => {
     if (currentUser && apiToken() && selectedType === 'MESS') {
       loadMealFlow().catch(error => console.warn('Could not preload Meal System:', error));
