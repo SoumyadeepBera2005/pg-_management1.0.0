@@ -235,7 +235,7 @@
       mealHandoverRefreshBusy = false;
     }
   }
-  function renderHandoverTasks(page) {
+  function renderHandoverTasks(page, initialMealFlow = null) {
     const isDelegation = page === 'delegation';
     const tasks = (syncedTaskData?.tasks || []).filter(task => isDelegation
       ? task.handoverStatus === 'draft' && task.handoverBy === currentUser.phone
@@ -255,7 +255,7 @@
     pageShell(title, isDelegation ? 'Choose a member for the next turn and hand over the task.' : 'Accept a handed over task to make it your turn.',
       cards || `<div class="bs-card"><div class="empty-note">${empty}</div></div>`);
     $('contentPage').classList.add('bsw');
-    mealApi('/flow').then(flow => {
+    (initialMealFlow ? Promise.resolve(initialMealFlow) : mealApi('/flow')).then(flow => {
       const me = Number(flow.members.find(member => member.name === currentUser.name)?.id || 0);
       const assigned = flow.phase === 'bazaar' && Number(flow.ownerId) === me;
       const waiting = flow.phase === 'bazaar' && Number(flow.handoverToId) === me;
@@ -812,6 +812,7 @@
   let mealView = 'home';
   let mealFlow = null;
   let mealSequenceDraft = null;
+  let mealSequenceEditing = false;
   let mealDayState = null;
   let mealLoadedAt = 0;
   let mealLoadPromise = null;
@@ -908,10 +909,10 @@
       const status = isTurn ? mealFlow.handoverToId ? 'Waiting to accept' : mealFlow.phase === 'bazaar' ? '' : 'Add meal now'
         : Number(orderedMembers[(Number(mealFlow.turnIndex) + 1) % orderedMembers.length]?.id) === Number(member.id) ? 'Next' : '';
       return `<div class="bs-line"><span>${index + 1}. ${escapeHtml(member.name)}</span><b>${status}</b></div>`;
-    }).join('')}</div></div><label>Tap members in order to update the sequence</label><div class="bs-chips">${mealFlow.members.map(member => {
+    }).join('')}</div></div>${mealSequenceEditing ? `<label>Tap members in order to update the sequence</label><div class="bs-chips">${mealFlow.members.map(member => {
       const index = orderedMembers.findIndex(item => Number(item.id) === Number(member.id));
       return `<button type="button" data-seq-member="${attr(String(member.id))}" class="${index >= 0 ? 'on' : ''}">${index >= 0 ? `${index + 1}. ` : ''}${escapeHtml(member.name)}</button>`;
-    }).join('')}</div><button class="primary" data-meal-save-sequence>Save sequence</button>`;
+    }).join('')}</div>` : ''}<div class="save-row sequence-actions"><button type="button" class="secondary" data-meal-edit-sequence>${mealSequenceEditing ? 'Cancel' : 'Edit'}</button><button type="button" class="save-btn" data-meal-save-sequence ${mealSequenceEditing ? '' : 'disabled'}>Save sequence</button></div>`;
     const mealSlotOptions = ['Lunch', 'Dinner'].filter(slot => !(mealFlow.mealSlots || []).includes(slot));
     const mealStatus = `<div class="bs-card"><div class="bs-more">${['Lunch', 'Dinner'].map(slot => `<div class="bs-line"><span>${slot}</span><b>${(mealFlow.mealSlots || []).includes(slot) ? 'Added' : 'Not added'}</b></div>`).join('')}</div></div>`;
     const bazaarList = myBazaar
@@ -955,11 +956,29 @@
       }
       catch (error) { toast(error.message); }
     });
-    $('contentPage').querySelector('[data-meal-save-sequence]')?.addEventListener('click', async () => {
-      try { await mealApi('/flow/sequence', { method: 'PUT', body: JSON.stringify({ sequence: (mealSequenceDraft || mealFlow.sequence).map(member => Number(member.id)) }) }); mealSequenceDraft = null; invalidateMealCache(); toast('Meal and Bazaar sequence saved.'); renderMealPage('meal'); }
+    $('contentPage').querySelector('[data-meal-edit-sequence]')?.addEventListener('click', () => {
+      if (mealSequenceEditing) mealSequenceDraft = (mealFlow.sequence || []).map(member => ({ ...member }));
+      else mealSequenceDraft = (mealFlow.sequence || []).map(member => ({ ...member }));
+      mealSequenceEditing = !mealSequenceEditing;
+      renderMealPage('meal');
+    });
+    $('contentPage').querySelector('[data-meal-save-sequence]')?.addEventListener('click', async event => {
+      const button = event.currentTarget;
+      if (!mealSequenceEditing || button.disabled) return;
+      button.disabled = true;
+      try {
+        await mealApi('/flow/sequence', { method: 'PUT', body: JSON.stringify({ sequence: (mealSequenceDraft || mealFlow.sequence).map(member => Number(member.id)) }) });
+        mealSequenceEditing = false;
+        mealSequenceDraft = null;
+        invalidateMealCache();
+        await loadMealFlow();
+        toast('Meal and Bazaar sequence saved.');
+        await renderMealPage('meal');
+      }
       catch (error) { toast(error.message); }
     });
     $('contentPage').querySelectorAll('[data-seq-member]').forEach(button => button.addEventListener('click', () => {
+      if (!mealSequenceEditing) return;
       const memberId = Number(button.dataset.seqMember);
       const draft = mealSequenceDraft || mealFlow.sequence.map(member => ({ ...member }));
       const at = draft.findIndex(member => Number(member.id) === memberId);
@@ -1057,7 +1076,7 @@
     });
     $('contentPage').querySelector('[data-bazaar-handover]')?.addEventListener('click', () => {
       activePageRoute = 'delegation';
-      renderHandoverTasks('delegation');
+      renderHandoverTasks('delegation', mealFlow);
     });
   }
 
