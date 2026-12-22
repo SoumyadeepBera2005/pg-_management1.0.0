@@ -430,7 +430,7 @@
               : !bill.paid?.[currentUser.phone]))
       : taskHistoryView ? data.history || []
         : allTasksView ? data.tasks || []
-          : (data.tasks || []).filter(task => !task.handoverStatus && task.seq?.includes(currentUser.phone));
+          : (data.tasks || []).filter(task => !task.handoverStatus && task.seq?.length && task.seq[Number(task.turn) || 0] === currentUser.phone);
     const list = entries.slice().reverse().map(item => {
       if (isBills) {
         if (historyView) {
