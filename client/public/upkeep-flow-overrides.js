@@ -430,7 +430,7 @@
               : !bill.paid?.[currentUser.phone]))
       : taskHistoryView ? data.history || []
         : allTasksView ? data.tasks || []
-          : (data.tasks || []).filter(task => !task.handoverStatus && task.seq?.length && task.seq[Number(task.turn) || 0] === currentUser.phone);
+          : (data.tasks || []).filter(task => !task.handoverStatus && task.seq?.includes(currentUser.phone));
     const list = entries.slice().reverse().map(item => {
       if (isBills) {
         if (historyView) {
@@ -850,7 +850,7 @@
   async function renderMealPage(view = mealView) {
     mealView = view;
     if (!mealFlow) {
-      pageShell('Meal System', '', '<div class="bs"><div class="empty-note">Loading Meal System...</div></div>');
+      pageShell(mealView === 'your-bazaar' ? 'Your Bazaar' : 'Meal System', '', `<div class="bs"><div class="empty-note">Loading ${mealView === 'your-bazaar' ? 'Your Bazaar' : 'Meal System'}...</div></div>`);
       $('contentPage').classList.add('bsw');
       try { await loadMealFlow(); } catch (error) { toast(error.message); return; }
     } else if (Date.now() - mealLoadedAt >= 60000 && !mealLoadPromise) {
@@ -868,7 +868,9 @@
     const currentTurn = mealSequenceDraft.find(member => Number(member.id) === Number(savedTurn?.id)) || mealSequenceDraft[0] || mealFlow.members[0];
     const ownerId = Number(mealFlow.ownerId || 0);
     const pendingForMe = Number(mealFlow.handoverToId || 0) === me;
-    const myBazaar = mealFlow.phase === 'bazaar' && ownerId === me;
+    // Keep a delegated Bazaar in My Delegation until the recipient accepts it.
+    // Like task handovers, the sender must not retain active Done/Handover actions.
+    const myBazaar = mealFlow.phase === 'bazaar' && ownerId === me && !mealFlow.handoverToId;
     const mealsByDate = new Map();
     mealFlow.mealHistory.forEach(item => {
       const date = new Date(Number(item.createdAt)).toLocaleDateString('en-CA');
@@ -933,7 +935,7 @@
             : mealView === 'bazaar-add' ? `${sectionTabs}${bazaarTabs}${bazaarList}`
             : mealView === 'bazaar-history' ? `${sectionTabs}${bazaarTabs}${historyRows || '<div class="empty-note">No bazaar history yet.</div>'}`
               : mealView === 'your-bazaar' ? `<h2>Today Your Bazaar</h2>${myBazaar ? `<div class="bs-card"><div class="bs-more"><b>Today Your Bazaar</b><p>Your turn</p><button class="bs-done" data-meal-view="bazaar-add">Bazaar Done</button>${mealFlow.sequence.length > 1 ? '<button class="bs-done bs-alt" data-bazaar-handover>Bazaar Handover</button>' : ''}</div></div>` : `<div class="empty-note">${pendingForMe ? 'Accept the Bazaar handover in My Undertaking.' : 'It is not your Bazaar turn.'}</div>`}` : '';
-    pageShell('Meal System', '', `<div class="bs">${content}</div>`);
+    pageShell(mealView === 'your-bazaar' ? 'Your Bazaar' : 'Meal System', '', `<div class="bs">${content}</div>`);
     $('contentPage').classList.add('bsw');
     $('contentPage').querySelector('.bs')?.classList.add('meal-system-page');
     $('contentPage').querySelectorAll('[data-meal-view]').forEach(button => button.addEventListener('click', () => renderMealPage(button.dataset.mealView === 'bazaar' ? 'bazaar-add' : button.dataset.mealView)));
