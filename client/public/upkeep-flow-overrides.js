@@ -763,6 +763,8 @@
   let mealSlotChoice = 'Lunch';
   let bazaarListEditing = false;
   let bazaarEditingItemId = null;
+  let expandedMealHistoryKey = null;
+  let expandedBazaarHistoryId = null;
   const mealApi = async (path, options = {}) => {
     const response = await fetch(apiUrl(`/api/meals${path}`), { ...options, headers: { ...apiHeaders(), ...(options.headers || {}) } });
     const result = await response.json();
@@ -809,16 +811,32 @@
     const ownerId = Number(mealFlow.ownerId || 0);
     const pendingForMe = Number(mealFlow.handoverToId || 0) === me;
     const myBazaar = mealFlow.phase === 'bazaar' && ownerId === me;
-    const groupedMeals = new Map();
+    const mealsByDate = new Map();
     mealFlow.mealHistory.forEach(item => {
       const date = new Date(Number(item.createdAt)).toLocaleDateString('en-CA');
-      const key = `${item.memberName}|${date}`;
-      if (!groupedMeals.has(key)) groupedMeals.set(key, { memberName: item.memberName, meals: [] });
-      groupedMeals.get(key).meals.push(item);
+      if (!mealsByDate.has(date)) mealsByDate.set(date, new Map());
+      const dayMembers = mealsByDate.get(date);
+      if (!dayMembers.has(item.memberName)) dayMembers.set(item.memberName, []);
+      dayMembers.get(item.memberName).push(item);
     });
     const historyRows = mealView === 'meal-history'
-      ? [...groupedMeals.values()].map(group => `<article class="bs-card meal-history-group"><div class="bs-more"><b class="meal-history-member">${escapeHtml(group.memberName)}</b>${group.meals.sort((a, b) => (a.slot === 'Lunch' ? -1 : 1) - (b.slot === 'Lunch' ? -1 : 1)).map(item => `<div class="meal-history-slot"><b>${escapeHtml(item.slot)}</b><div class="bs-line"><span>Date and time</span><b>${mealDateTime(item.createdAt)}</b></div><div class="bs-line"><span>Members</span><b>${Number(item.count)}</b></div><div class="bs-line"><span>Menu</span><b>${escapeHtml(item.menu)}</b></div><div class="bs-line"><span>Next meal by</span><b>${escapeHtml(item.nextMemberName || '—')}</b></div></div>`).join('')}</div></article>`).join('')
-      : mealFlow.bazaarHistory.map(item => `<article class="bs-card"><div class="bs-more"><b>${escapeHtml(item.memberName)}${item.for ? ` (for ${escapeHtml(item.for)})` : ''}</b><div class="bs-line"><span>Date and time</span><b>${mealDateTime(item.completedAt)}</b></div>${item.items.map(row => `<div class="bs-line"><span>${escapeHtml(row.name)}, ${Number(row.amount)} ${escapeHtml(row.unit)}</span><b>${String.fromCharCode(8377)}${Number(row.price).toFixed(2)}</b></div>`).join('')}<div class="bs-line"><span>Total amount</span><b>${String.fromCharCode(8377)}${Number(item.total).toFixed(2)}</b></div><div class="bs-line"><span>Next bazaar</span><b>${escapeHtml(item.nextMemberName || '—')}</b></div></div></article>`).join('');
+      ? [...mealsByDate.entries()].map(([date, dayMembers]) => `<article class="bs-card meal-history-day"><div class="bs-more"><b class="meal-history-date">${new Date(`${date}T12:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</b>${[...dayMembers.entries()].map(([memberName, meals]) => {
+        const key = `${date}|${memberName}`;
+        const expanded = expandedMealHistoryKey === key;
+        const lunchPreview = meals.find(item => item.slot === 'Lunch')?.menu;
+        const dinnerPreview = meals.find(item => item.slot === 'Dinner')?.menu;
+        const preview = [lunchPreview && `Lunch: ${lunchPreview}`, dinnerPreview && `Dinner: ${dinnerPreview}`].filter(Boolean).join(' · ') || 'Meal details';
+        return `<div class="meal-history-person"><button class="meal-history-summary" data-meal-history-person="${attr(key)}" aria-expanded="${expanded}"><span><b>${escapeHtml(memberName)}</b><small>${escapeHtml(preview)}</small></span><b class="meal-history-chevron">${expanded ? '−' : '+'}</b></button>${expanded ? ['Lunch', 'Dinner'].map(slot => {
+          const slotMeals = meals.filter(item => item.slot === slot).sort((a, b) => Number(b.createdAt) - Number(a.createdAt));
+          if (!slotMeals.length) return '';
+          return `<div class="meal-history-slot"><b>${slot}</b>${slotMeals.map(item => `<div class="meal-history-entry"><div class="bs-line"><span>Date and time</span><b>${mealDateTime(item.createdAt)}</b></div><div class="bs-line"><span>Members</span><b>${Number(item.count)}</b></div><div class="bs-line"><span>Menu</span><b>${escapeHtml(item.menu)}</b></div><div class="bs-line meal-history-next"><span>Next meal by</span><b>${escapeHtml(item.nextMemberName || '—')}</b></div></div>`).join('')}</div>`;
+        }).join('') : ''}</div>`;
+      }).join('')}</div></article>`).join('')
+      : mealFlow.bazaarHistory.map(item => {
+        const expanded = String(expandedBazaarHistoryId) === String(item.id);
+        const preview = item.items?.[0] ? `${item.items[0].name}, ${Number(item.items[0].amount)} ${item.items[0].unit}` : 'Bazaar details';
+        return `<article class="bs-card bazaar-history-card"><button class="bazaar-history-summary" data-bazaar-history-id="${attr(String(item.id))}" aria-expanded="${expanded}"><span><b>${escapeHtml(item.memberName)}${item.for ? ` (for ${escapeHtml(item.for)})` : ''}</b><small>${mealDateTime(item.completedAt)} · ${escapeHtml(preview)}</small></span><b class="meal-history-chevron">${expanded ? '−' : '+'}</b></button>${expanded ? `<div class="bs-more">${item.items.map(row => `<div class="bs-line"><span>${escapeHtml(row.name)}, ${Number(row.amount)} ${escapeHtml(row.unit)}</span><b>${String.fromCharCode(8377)}${Number(row.price).toFixed(2)}</b></div>`).join('')}<div class="bs-line bazaar-history-total"><b>Total amount</b><b>${String.fromCharCode(8377)}${Number(item.total).toFixed(2)}</b></div><div class="bs-line bazaar-history-next"><b>Next bazaar</b><b>${escapeHtml(item.nextMemberName || '—')}</b></div></div>` : ''}</article>`;
+      }).join('');
     const todayItems = mealDayState?.bazaar?.items || [];
     const total = todayItems.reduce((sum, item) => sum + Number(item.price || 0), 0);
     const editingBazaarItem = todayItems.find(item => String(item.id) === String(bazaarEditingItemId));
@@ -861,6 +879,16 @@
     $('contentPage').classList.add('bsw');
     $('contentPage').querySelector('.bs')?.classList.add('meal-system-page');
     $('contentPage').querySelectorAll('[data-meal-view]').forEach(button => button.addEventListener('click', () => renderMealPage(button.dataset.mealView === 'bazaar' ? 'bazaar-add' : button.dataset.mealView)));
+    $('contentPage').querySelectorAll('[data-meal-history-person]').forEach(button => button.addEventListener('click', () => {
+      const key = button.dataset.mealHistoryPerson;
+      expandedMealHistoryKey = expandedMealHistoryKey === key ? null : key;
+      renderMealPage('meal-history');
+    }));
+    $('contentPage').querySelectorAll('[data-bazaar-history-id]').forEach(button => button.addEventListener('click', () => {
+      const id = button.dataset.bazaarHistoryId;
+      expandedBazaarHistoryId = String(expandedBazaarHistoryId) === String(id) ? null : id;
+      renderMealPage('bazaar-history');
+    }));
     $('contentPage').querySelector('[data-meal-submit]')?.addEventListener('click', async event => {
       try {
         const result = await mealApi('/flow/meal', { method: 'POST', body: JSON.stringify({ slot: $('mealSlot').value, count: $('mealCount').value, menu: $('mealMenu').value }) });
