@@ -1,4 +1,4 @@
-﻿(() => {
+(() => {
   const $ = id => document.getElementById(id);
   const apiBase = String(window.UPKEEP_API_BASE || '').replace(/\/+$/, '');
   const apiUrl = path => {
@@ -105,7 +105,13 @@
   dbWrite = writeDb;
   const keyFor = (type, name) => `${type}::${name.trim().toLowerCase()}`;
   const roomType = () => selectedType === 'MESS' ? 'Mess' : 'PG';
-  const apiToken = () => sessionStorage.getItem('upkeep_api_session_v1');
+  ['upkeep_api_session_v1', 'upkeep_session_resume_v1'].forEach(key => {
+    if (!localStorage.getItem(key)) {
+      const legacyValue = sessionStorage.getItem(key);
+      if (legacyValue) localStorage.setItem(key, legacyValue);
+    }
+  });
+  const apiToken = () => localStorage.getItem('upkeep_api_session_v1');
   const apiHeaders = () => ({ Authorization: `Bearer ${apiToken()}`, 'Content-Type': 'application/json' });
   const communityKey = () => keyFor(selectedType, currentCommunity);
   const communityMembers = () => readDb().communities.find(item => item.key === communityKey())?.members || [];
@@ -198,7 +204,7 @@
       const sub = isDelegation ? `Choose who takes over &#183; Suggested: ${escapeHtml(nameFor(suggested))}` : 'This task was handed over to you';
       return `<article class="bs-card"><div class="bs-row"><span><b>${escapeHtml(task.name)}</b><small>${sub}</small></span></div><div class="bs-more">${details}</div></article>`;
     }).join('');
-    const title = isDelegation ? 'Your Delegation' : 'Your Undertaking';
+    const title = isDelegation ? 'My Delegation' : 'My Undertaking';
     const empty = isDelegation ? 'You have no tasks waiting to be handed over.' : 'You have no task handovers to accept.';
     pageShell(title, isDelegation ? 'Choose a member for the next turn and hand over the task.' : 'Accept a handed over task to make it your turn.',
       cards || `<div class="bs-card"><div class="empty-note">${empty}</div></div>`);
@@ -826,7 +832,7 @@
         const lunchPreview = meals.find(item => item.slot === 'Lunch')?.menu;
         const dinnerPreview = meals.find(item => item.slot === 'Dinner')?.menu;
         const preview = [lunchPreview && `Lunch: ${lunchPreview}`, dinnerPreview && `Dinner: ${dinnerPreview}`].filter(Boolean).join(' · ') || 'Meal details';
-        return `<div class="meal-history-person"><button class="meal-history-summary" data-meal-history-person="${attr(key)}" aria-expanded="${expanded}"><span><b>${escapeHtml(memberName)}</b><small>${escapeHtml(preview)}</small></span><b class="meal-history-chevron">${expanded ? '−' : '+'}</b></button>${expanded ? ['Lunch', 'Dinner'].map(slot => {
+        return `<div class="meal-history-person"><button class="meal-history-summary" data-meal-history-person="${attr(key)}" aria-expanded="${expanded}"><span><b>${escapeHtml(memberName)}</b><small>${escapeHtml(preview)}</small></span><b class="meal-history-chevron">${expanded ? '-' : '+'}</b></button>${expanded ? ['Lunch', 'Dinner'].map(slot => {
           const slotMeals = meals.filter(item => item.slot === slot).sort((a, b) => Number(b.createdAt) - Number(a.createdAt));
           if (!slotMeals.length) return '';
           return `<div class="meal-history-slot"><b>${slot}</b>${slotMeals.map(item => `<div class="meal-history-entry"><div class="bs-line"><span>Date and time</span><b>${mealDateTime(item.createdAt)}</b></div><div class="bs-line"><span>Members</span><b>${Number(item.count)}</b></div><div class="bs-line"><span>Menu</span><b>${escapeHtml(item.menu)}</b></div><div class="bs-line meal-history-next"><span>Next meal by</span><b>${escapeHtml(item.nextMemberName || '—')}</b></div></div>`).join('')}</div>`;
@@ -835,7 +841,7 @@
       : mealFlow.bazaarHistory.map(item => {
         const expanded = String(expandedBazaarHistoryId) === String(item.id);
         const preview = item.items?.[0] ? `${item.items[0].name}, ${Number(item.items[0].amount)} ${item.items[0].unit}` : 'Bazaar details';
-        return `<article class="bs-card bazaar-history-card"><button class="bazaar-history-summary" data-bazaar-history-id="${attr(String(item.id))}" aria-expanded="${expanded}"><span><b>${escapeHtml(item.memberName)}${item.for ? ` (for ${escapeHtml(item.for)})` : ''}</b><small>${mealDateTime(item.completedAt)} · ${escapeHtml(preview)}</small></span><b class="meal-history-chevron">${expanded ? '−' : '+'}</b></button>${expanded ? `<div class="bs-more">${item.items.map(row => `<div class="bs-line"><span>${escapeHtml(row.name)}, ${Number(row.amount)} ${escapeHtml(row.unit)}</span><b>${String.fromCharCode(8377)}${Number(row.price).toFixed(2)}</b></div>`).join('')}<div class="bs-line bazaar-history-total"><b>Total amount</b><b>${String.fromCharCode(8377)}${Number(item.total).toFixed(2)}</b></div><div class="bs-line bazaar-history-next"><b>Next bazaar</b><b>${escapeHtml(item.nextMemberName || '—')}</b></div></div>` : ''}</article>`;
+        return `<article class="bs-card bazaar-history-card"><button class="bazaar-history-summary" data-bazaar-history-id="${attr(String(item.id))}" aria-expanded="${expanded}"><span><b>${escapeHtml(item.memberName)}${item.for ? ` (for ${escapeHtml(item.for)})` : ''}</b><small>${mealDateTime(item.completedAt)} · ${escapeHtml(preview)}</small></span><b class="meal-history-chevron">${expanded ? '-' : '+'}</b></button>${expanded ? `<div class="bs-more">${item.items.map(row => `<div class="bs-line"><span>${escapeHtml(row.name)}, ${Number(row.amount)} ${escapeHtml(row.unit)}</span><b>${String.fromCharCode(8377)}${Number(row.price).toFixed(2)}</b></div>`).join('')}<div class="bs-line bazaar-history-total"><b>Total amount</b><b>${String.fromCharCode(8377)}${Number(item.total).toFixed(2)}</b></div><div class="bs-line bazaar-history-next"><b>Next bazaar</b><b>${escapeHtml(item.nextMemberName || '—')}</b></div></div>` : ''}</article>`;
       }).join('');
     const todayItems = mealDayState?.bazaar?.items || [];
     const total = todayItems.reduce((sum, item) => sum + Number(item.price || 0), 0);
@@ -970,7 +976,8 @@
       return;
     }
     if (page === 'tasks') {
-      openTaskAddForm();
+      renderSharedList('mytasks', 'all');
+      syncSharedManagement().catch(error => console.error('Could not refresh tasks:', error));
       return;
     }
     if (page === 'bills' || page === 'mytasks') {
@@ -1627,8 +1634,8 @@
       currentCommunity = room.name;
       const currentMember = community.members.find(member => member.phone === phone);
       currentUser = { name: result.memberName || currentMember?.name || name, phone, role: currentMember?.role || 'Member' };
-      sessionStorage.setItem('upkeep_api_session_v1', result.sessionToken);
-      sessionStorage.setItem('upkeep_session_resume_v1', JSON.stringify({ type: selectedType, community: currentCommunity, phone, name, role: currentUser.role, page: 'home' }));
+      localStorage.setItem('upkeep_api_session_v1', result.sessionToken);
+      localStorage.setItem('upkeep_session_resume_v1', JSON.stringify({ type: selectedType, community: currentCommunity, phone, name, role: currentUser.role, page: 'home' }));
       enterApp();
       permissionPromise.then(permission => {
         if (permission === 'granted') enablePhoneNotifications(pushButton).catch(() => {});
@@ -1645,8 +1652,8 @@
   }, true);
 
   $('logoutButton').addEventListener('click', () => {
-    const saved = JSON.parse(sessionStorage.getItem('upkeep_session_resume_v1') || 'null');
-    const apiToken = sessionStorage.getItem('upkeep_api_session_v1');
+    const saved = JSON.parse(localStorage.getItem('upkeep_session_resume_v1') || 'null');
+    const apiToken = localStorage.getItem('upkeep_api_session_v1');
     if (apiToken) {
       fetch(apiUrl('/api/auth/logout'), {
         method: 'POST',
@@ -1670,8 +1677,8 @@
         writeDb(db);
       }
     }
-    sessionStorage.removeItem('upkeep_session_resume_v1');
-    sessionStorage.removeItem('upkeep_api_session_v1');
+    localStorage.removeItem('upkeep_session_resume_v1');
+    localStorage.removeItem('upkeep_api_session_v1');
   });
 
   renderMembers = function () {
@@ -1683,7 +1690,7 @@
       <div class="card"><div class="card-title">Number of Members</div><div class="member-count" id="liveMemberCount">${members.length}</div><div class="page-sub" style="margin:4px 0 0">Registered accounts in this PG / Mess</div></div>
       <div class="card"><div class="card-title">Member Details</div><div class="member-list" id="liveMemberList">${members.length ? members.map(member => `<div class="member"><div class="member-avatar">${escapeHtml((member.name || 'U').charAt(0).toUpperCase())}</div><div class="member-info"><div class="member-name">${escapeHtml(member.name)}</div><div class="member-meta">${escapeHtml(member.phone || '')}</div></div><span class="member-role">${member.role === 'Admin' ? 'ADMIN' : 'MEMBER'}</span></div>`).join('') : '<div class="empty-note">No members have joined yet.</div>'}</div></div>`);
 
-    const apiToken = sessionStorage.getItem('upkeep_api_session_v1');
+    const apiToken = localStorage.getItem('upkeep_api_session_v1');
     if (!apiToken) return;
     fetch(apiUrl('/api/members'), { headers: { Authorization: `Bearer ${apiToken}` } })
       .then(async response => {
@@ -1739,8 +1746,8 @@
   };
 
   let savedSession = null;
-  try { savedSession = JSON.parse(sessionStorage.getItem('upkeep_session_resume_v1') || 'null'); }
-  catch { sessionStorage.removeItem('upkeep_session_resume_v1'); }
+  try { savedSession = JSON.parse(localStorage.getItem('upkeep_session_resume_v1') || 'null'); }
+  catch { localStorage.removeItem('upkeep_session_resume_v1'); }
   if (savedSession?.phone && savedSession?.community) {
     let enteredFromCache = false;
     selectedType = savedSession.type === 'MESS' ? 'MESS' : 'PG';
@@ -1758,16 +1765,39 @@
       selectedType = savedSession.type === 'MESS' ? 'MESS' : 'PG';
       currentCommunity = savedSession.community;
       let roomState = null;
+      let shouldReauthenticate = !apiToken();
       if (apiToken()) {
         try {
           const response = await fetch(apiUrl('/api/rooms/current'), { headers: { Authorization: `Bearer ${apiToken()}` } });
           if (response.ok) roomState = await response.json();
-          else if (response.status === 401) {
-            sessionStorage.removeItem('upkeep_api_session_v1');
-            sessionStorage.removeItem('upkeep_session_resume_v1');
-          }
+          else if (response.status === 401) shouldReauthenticate = true;
         } catch (error) {
           console.warn('Could not restore the saved UpKeep session from the server:', error);
+        }
+      }
+      if (!roomState?.room && shouldReauthenticate && cachedCommunity?.token) {
+        try {
+          const response = await fetch(apiUrl('/api/auth/login'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ roomType: savedSession.type === 'MESS' ? 'Mess' : 'PG', memberName: savedSession.name || cachedMember?.name, contact: savedSession.phone, token: cachedCommunity.token, isCreator: false }),
+          });
+          const result = await response.json();
+          if (response.ok && result.sessionToken) {
+            localStorage.setItem('upkeep_api_session_v1', result.sessionToken);
+            roomState = result.state;
+          } else {
+            localStorage.removeItem('upkeep_api_session_v1');
+            localStorage.removeItem('upkeep_session_resume_v1');
+            currentUser = null;
+            currentCommunity = '';
+            $('appScreen').style.display = 'none';
+            $('floatingChat').style.display = 'none';
+            showScreen('startScreen');
+            return;
+          }
+        } catch (error) {
+          console.warn('Could not refresh the saved UpKeep session:', error);
         }
       }
 
@@ -1803,7 +1833,7 @@
         currentUser = { name: member.name, phone: member.phone, role: member.role };
       }
 
-      sessionStorage.setItem('upkeep_session_resume_v1', JSON.stringify({
+      localStorage.setItem('upkeep_session_resume_v1', JSON.stringify({
         type: selectedType, community: currentCommunity, phone: currentUser.phone, name: currentUser.name, role: currentUser.role, page: 'home',
       }));
       if (!enteredFromCache) enterApp();
