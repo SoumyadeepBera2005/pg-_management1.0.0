@@ -22,7 +22,7 @@ export function App() {
           doc.head.append(style);
           const script = doc.createElement('script');
           script.id = 'upkeep-flow-overrides';
-          script.src = '/upkeep-flow-overrides.js?v=20261222-bazaar-inline-edit-v13';
+          script.src = '/upkeep-flow-overrides.js?v=20261222-meal-stale-while-revalidate-v16';
           doc.body.append(script);
         }}
       />
