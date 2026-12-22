@@ -414,7 +414,7 @@
       if (allTasksView) {
         const started = Boolean(item.last?.t || item.handoverStatus || Object.values(item.done || {}).some(Boolean));
         const editing = String(editingTaskId) === String(item.id);
-        const taskDetails = `<div class="bs-more"><div class="bs-line"><span>Current turn</span><b>${escapeHtml(currentName)}</b></div><div class="bs-line"><span>Next turn</span><b>${escapeHtml(nextName)}</b></div><div class="bs-line"><span>Assigned sequence</span><b>${item.seq.map((phone, index) => `${index + 1}. ${escapeHtml(item.names?.[phone] || 'Member')}`).join('<br>')}</b></div><div class="bs-line"><span>Status</span><b>${started ? 'Started' : 'Not started'}</b></div></div>`;
+        const taskDetails = `<div class="bs-more"><div class="bs-line"><span>Current turn</span><b>${escapeHtml(currentName)}</b></div><div class="bs-line"><span>Next turn</span><b>${escapeHtml(nextName)}</b></div><div class="bs-line"><span>Assigned sequence</span><b>${item.seq.map((phone, index) => `${index + 1}. ${escapeHtml(item.names?.[phone] || 'Member')}`).join('<br>')}</b></div><div class="bs-line"><span>Status</span><b>${started ? 'Started' : 'Not started'}</b></div><div class="bs-line"><span>Added by</span><b>${escapeHtml(item.createdByName || 'Member')}</b></div></div>`;
         const expanded = String(expandedTaskId) === String(item.id);
         const editorMembers = communityMembers().map(member => {
           const order = editingTaskMembers.indexOf(member.phone);
@@ -422,7 +422,7 @@
         }).join('');
         const editor = editing ? `<div class="card"><div class="field"><label for="editTaskName">Task name</label><input id="editTaskName" maxlength="160" value="${attr(editingTaskName)}"></div><label>Who will do it? Tap members in turn order</label><div class="bs-chips">${editorMembers}</div><div class="save-row"><button class="secondary" data-upkeep-cancel-task-edit>Cancel</button><button class="save-btn" data-upkeep-save-task="${attr(String(item.id))}">Save</button></div></div>` : '';
         const isTaskCreator = item.createdByName === currentUser.name;
-        return `<div class="bs-card"><button class="bs-row" data-upkeep-toggle-task="${attr(String(item.id))}" aria-expanded="${expanded}" aria-controls="task-detail-${attr(String(item.id))}"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span></button>${expanded ? `<div id="task-detail-${attr(String(item.id))}">${taskDetails}<div class="bs-line"><span>Added by</span><b>${escapeHtml(item.createdByName || 'Member')}</b></div>${isTaskCreator ? `<div class="save-row"><button class="secondary" data-upkeep-edit-task="${attr(String(item.id))}" ${started ? 'disabled title="Locked after work starts"' : ''}>Edit</button><button class="secondary" data-upkeep-delete-task="${attr(String(item.id))}">Delete</button></div>` : ''}${editor}</div>` : ''}</div>`;
+        return `<div class="bs-card"><button class="bs-row" data-upkeep-toggle-task="${attr(String(item.id))}" aria-expanded="${expanded}" aria-controls="task-detail-${attr(String(item.id))}"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span></button>${expanded ? `<div id="task-detail-${attr(String(item.id))}">${taskDetails}${isTaskCreator ? `<div class="save-row"><button class="secondary" data-upkeep-edit-task="${attr(String(item.id))}" ${started ? 'disabled title="Locked after work starts"' : ''}>Edit</button><button class="secondary" data-upkeep-delete-task="${attr(String(item.id))}">Delete</button></div>` : ''}${editor}</div>` : ''}</div>`;
       }
       return `<div class="bs-card"><div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span></div><button class="bs-done" data-upkeep-complete-task="${attr(String(item.id))}" ${due && !item.handoverStatus ? '' : 'disabled'}>Work Complete</button>${due && !item.handoverStatus && item.seq.length > 1 ? `<button class="bs-done bs-alt" data-upkeep-task-handover="${attr(String(item.id))}">Work Handover</button>` : ''}</div>`;
     }).join('');
@@ -486,7 +486,7 @@
     if (delegation) delegation.textContent = 'My Delegation';
     if (undertaking) undertaking.textContent = 'My Undertaking';
     if (handoverGrid && !home.querySelector('.home-enquiry-grid')) {
-      handoverGrid.insertAdjacentHTML('afterend', `<h2 class="home-section-title">Enquiry</h2><div class="home-secondary-grid home-enquiry-grid"><button class="secondary-action home-responsibility-card" data-home-page="report"><span class="quick-icon">📊</span><span>Report</span></button><button class="secondary-action home-responsibility-card" data-home-page="support"><span class="quick-icon">❓</span><span>Help and Support</span></button></div>`);
+      handoverGrid.insertAdjacentHTML('afterend', `<h2 class="home-section-title home-enquiry-title">Enquiry</h2><div class="home-secondary-grid home-enquiry-grid"><button class="secondary-action home-responsibility-card" data-home-page="report"><span class="quick-icon">📊</span><span>Report</span></button><button class="secondary-action home-responsibility-card" data-home-page="support"><span class="quick-icon">❓</span><span>Help and Support</span></button></div>`);
       home.querySelectorAll('[data-home-page="report"], [data-home-page="support"]').forEach(button => {
         button.addEventListener('click', () => openPage(button.dataset.homePage));
       });
