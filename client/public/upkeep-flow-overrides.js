@@ -297,7 +297,7 @@
           ? `<button class="bs-row" data-upkeep-toggle-bill="${attr(String(item.id))}" aria-expanded="${expanded}" aria-controls="bill-detail-${attr(String(item.id))}"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span><span class="bs-amt">\u20b9${amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</span></button>`
           : `<div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span><span class="bs-amt">\u20b9${amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>`;
         const details = item.type === 'individual' ? individualDetails : sharedDetails;
-        return `<div class="bs-card">${summary}${allBillsView ? expanded ? `<div class="bs-more" id="bill-detail-${attr(String(item.id))}">${details}</div>` : '' : `<div class="bs-more">${details}</div>`}${due && !allBillsView ? `<button class="bs-done" data-upkeep-pay-bill="${attr(String(item.id))}">Payment Done</button>` : ''}${canRebill ? `<button class="bs-done bs-alt" data-upkeep-rebill-bill="${attr(String(item.id))}">Rebill</button>` : ''}${currentUser.role === 'Admin' && allBillsView ? `<div class="save-row"><button class="secondary" data-upkeep-edit-bill="${attr(String(item.id))}" ${locked ? 'disabled title="Locked after first payment"' : ''}>Edit</button><button class="secondary" data-upkeep-delete-bill="${attr(String(item.id))}" ${locked ? 'disabled title="Locked after first payment"' : ''}>Delete</button></div>` : ''}${editing ? `<div class="card"><div class="field"><label>Bill name</label><input id="editBillName" maxlength="160" value="${attr(item.name)}"></div><div class="field"><label>Total amount</label><input id="editBillAmount" type="number" min="0.01" step="0.01" value="${Number(item.total)}"></div><div class="field"><label>Bill type</label><select id="editBillType"><option value="sh" ${item.type === 'shared' ? 'selected' : ''}>Shared</option><option value="ind" ${item.type === 'individual' ? 'selected' : ''}>Individual</option></select></div><div class="save-row"><button class="secondary" data-upkeep-cancel-edit>Cancel</button><button class="save-btn" data-upkeep-save-edit="${attr(String(item.id))}">Save</button></div></div>` : ''}</div>`;
+        return `<div class="bs-card">${summary}${allBillsView && expanded ? `<div class="bs-more" id="bill-detail-${attr(String(item.id))}">${details}</div>` : ''}${due && !allBillsView ? `<button class="bs-done" data-upkeep-pay-bill="${attr(String(item.id))}">Payment Done</button>` : ''}${canRebill ? `<button class="bs-done bs-alt" data-upkeep-rebill-bill="${attr(String(item.id))}">Rebill</button>` : ''}${currentUser.role === 'Admin' && allBillsView ? `<div class="save-row"><button class="secondary" data-upkeep-edit-bill="${attr(String(item.id))}" ${locked ? 'disabled title="Locked after first payment"' : ''}>Edit</button><button class="secondary" data-upkeep-delete-bill="${attr(String(item.id))}" ${locked ? 'disabled title="Locked after first payment"' : ''}>Delete</button></div>` : ''}${editing ? `<div class="card"><div class="field"><label>Bill name</label><input id="editBillName" maxlength="160" value="${attr(item.name)}"></div><div class="field"><label>Total amount</label><input id="editBillAmount" type="number" min="0.01" step="0.01" value="${Number(item.total)}"></div><div class="field"><label>Bill type</label><select id="editBillType"><option value="sh" ${item.type === 'shared' ? 'selected' : ''}>Shared</option><option value="ind" ${item.type === 'ind' ? 'selected' : ''}>Individual</option></select></div><div class="save-row"><button class="secondary" data-upkeep-cancel-edit>Cancel</button><button class="save-btn" data-upkeep-save-edit="${attr(String(item.id))}">Save</button></div></div>` : ''}</div>`;
       }
       const currentPhone = item.seq[item.turn] || item.seq[0];
       const nextPhone = item.seq.length ? item.seq[(item.turn + 1) % item.seq.length] : '';
@@ -322,6 +322,11 @@
         : 'No tasks in this PG / Mess yet.';
     workspace.innerHTML = `<div class="bs"><div class="bs-bar"><button class="bs-back" id="sharedListBack">\u2190</button><h1>${title}</h1></div>${tabs}${list || `<div class="empty-note">${empty}</div>`}</div>`;
     $('sharedListBack').onclick = () => historyView ? renderSharedList('bills', billHistoryReturnView) : goHome();
+    workspace.querySelectorAll('[data-upkeep-toggle-history-bill]').forEach(button => button.addEventListener('click', () => {
+      const billId = button.dataset.upkeepToggleHistoryBill;
+      expandedHistoryBillId = String(expandedHistoryBillId) === String(billId) ? null : billId;
+      renderSharedList('bills', 'history');
+    }));
   }
 
   const previousFeatureRenderer = renderFeaturePage;
@@ -359,15 +364,6 @@
   };
 
   document.addEventListener('click', async event => {
-    const toggleHistoryBill = event.target.closest('[data-upkeep-toggle-history-bill]');
-    if (toggleHistoryBill) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      const billId = toggleHistoryBill.dataset.upkeepToggleHistoryBill;
-      expandedHistoryBillId = String(expandedHistoryBillId) === String(billId) ? null : billId;
-      renderSharedList('bills', 'history');
-      return;
-    }
     const toggleBill = event.target.closest('[data-upkeep-toggle-bill]');
     if (toggleBill) {
       event.preventDefault();
