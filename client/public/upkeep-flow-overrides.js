@@ -1450,6 +1450,20 @@
   const renderSharedChat = payload => {
     if (!chatBox) return;
     const messages = Array.isArray(payload.messages) ? payload.messages : [];
+    const newestId = messages.length ? Number(messages[messages.length - 1].id) : 0;
+    const chatReadKey = `upkeep_chat_read_${communityKey()}_${currentUser.phone}`;
+    let lastReadId = Number(localStorage.getItem(chatReadKey));
+    if (!Number.isFinite(lastReadId) || lastReadId < 0) {
+      lastReadId = newestId;
+      localStorage.setItem(chatReadKey, String(lastReadId));
+    }
+    if (chatWindow.style.display !== 'none') {
+      lastReadId = newestId;
+      localStorage.setItem(chatReadKey, String(lastReadId));
+    }
+    const unread = messages.some(message => Number(message.memberId) !== Number(payload.currentMemberId) && Number(message.id) > lastReadId);
+    $('chatUnread').style.display = unread ? 'block' : 'none';
+    $('chatBubble').setAttribute('aria-label', unread ? 'Open community chat, new message' : 'Open community chat');
     const stayAtBottom = chatBox.scrollHeight - chatBox.scrollTop - chatBox.clientHeight < 70;
     const safe = value => escapeHtml(String(value || ''));
     chatBox.innerHTML = messages.map(message => {
@@ -1461,9 +1475,9 @@
     typingIndicator.textContent = typing.length === 1
       ? `${typing[0]} is typing…`
       : typing.length > 1 ? `${typing.join(', ')} are typing…` : '';
-    const newestId = messages.length ? String(messages[messages.length - 1].id) : '';
-    if (stayAtBottom || (newestId && newestId !== lastChatMessageId)) chatBox.scrollTop = chatBox.scrollHeight;
-    lastChatMessageId = newestId;
+    const newestMessageId = newestId ? String(newestId) : '';
+    if (stayAtBottom || (newestMessageId && newestMessageId !== lastChatMessageId)) chatBox.scrollTop = chatBox.scrollHeight;
+    lastChatMessageId = newestMessageId;
   };
   const refreshSharedChat = async () => {
     if (!apiToken() || chatLoadInProgress) return;
