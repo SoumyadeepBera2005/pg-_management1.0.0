@@ -132,10 +132,10 @@ router.post('/flow/complete', requireAuth, async (req, res, next) => {
     const seq = typeof state.sequence_json === 'object' ? state.sequence_json : JSON.parse(state.sequence_json);
     const nextIndex = (Number(state.turn_index) + 1) % Math.max(1, seq.length);
     const nextName = seq[nextIndex]?.name || '';
-    await conn.query('INSERT INTO bazaar_history (room_id, member_id, member_name, items_json, total, next_member_name, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [req.auth.roomId, req.auth.memberId, req.auth.memberName, JSON.stringify(items), total, nextName, at]);
+    const [historyInsert] = await conn.query('INSERT INTO bazaar_history (room_id, member_id, member_name, items_json, total, next_member_name, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [req.auth.roomId, req.auth.memberId, req.auth.memberName, JSON.stringify(items), total, nextName, at]);
     await conn.query('DELETE FROM bazaar_items WHERE meal_day_id = ?', [days[0].id]);
     await conn.query('UPDATE meal_flow_state SET turn_index = ?, phase = \'meal\', meal_slots_json = JSON_ARRAY(), bazaar_owner_id = NULL, handover_by_member_id = NULL, handover_to_member_id = NULL WHERE room_id = ?', [nextIndex, req.auth.roomId]);
-    await conn.commit(); res.json({ ok: true, next: nextName });
+    await conn.commit(); res.json({ ok: true, id: historyInsert.insertId, next: nextName, completedAt: at });
   } catch (err) { if (conn) await conn.rollback().catch(() => {}); next(err); } finally { if (conn) conn.release(); }
 });
 

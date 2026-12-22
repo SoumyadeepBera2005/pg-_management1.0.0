@@ -981,8 +981,25 @@
       button.textContent = 'Completing...';
       try {
         const result = await mealApi('/flow/complete', { method: 'POST' });
-        invalidateMealCache();
-        await loadMealFlow();
+        const completedAt = Number(result.completedAt || Date.now());
+        const completedEntry = {
+          id: result.id || `local-${completedAt}`,
+          memberName: currentUser.name,
+          items: todayItems.map(item => ({ name: item.name, category: item.category || '', amount: Number(item.amount), unit: item.unit, price: Number(item.price) })),
+          total,
+          nextMemberName: result.next || '',
+          completedAt,
+        };
+        mealFlow.bazaarHistory = [completedEntry, ...(mealFlow.bazaarHistory || []).filter(item => String(item.id) !== String(completedEntry.id))];
+        const sequenceLength = Math.max(1, (mealFlow.sequence || []).length);
+        mealFlow.turnIndex = (Number(mealFlow.turnIndex || 0) + 1) % sequenceLength;
+        mealFlow.phase = 'meal';
+        mealFlow.mealSlots = [];
+        mealFlow.ownerId = null;
+        mealFlow.handoverById = null;
+        mealFlow.handoverToId = null;
+        mealDayState.bazaar = { ...(mealDayState.bazaar || {}), items: [], submittedBy: '', nextMember: '', submittedAt: null };
+        mealLoadedAt = Date.now();
         bazaarListEditing = false;
         toast(`Bazaar completed. Next turn: ${result.next}`);
         await renderMealPage('bazaar-history');
