@@ -756,6 +756,7 @@
   let mealItemEditId = null;
   let mealSlotChoice = 'Lunch';
   let bazaarListEditing = false;
+  let bazaarEditingItemId = null;
   const mealApi = async (path, options = {}) => {
     const response = await fetch(apiUrl(`/api/meals${path}`), { ...options, headers: { ...apiHeaders(), ...(options.headers || {}) } });
     const result = await response.json();
@@ -801,6 +802,7 @@
     const historyRows = mealView === 'meal-history' ? mealFlow.mealHistory.map(item => `<article class="bs-card"><div class="bs-more"><b>${escapeHtml(item.slot)} - ${escapeHtml(item.memberName)}</b><div class="bs-line"><span>Date and time</span><b>${mealDateTime(item.createdAt)}</b></div><div class="bs-line"><span>Members</span><b>${Number(item.count)}</b></div><div class="bs-line"><span>Menu</span><b>${escapeHtml(item.menu)}</b></div><div class="bs-line"><span>Next meal by</span><b>${escapeHtml(item.nextMemberName || '—')}</b></div></div></article>`).join('') : mealFlow.bazaarHistory.map(item => `<article class="bs-card"><div class="bs-more"><b>${escapeHtml(item.memberName)}${item.for ? ` (for ${escapeHtml(item.for)})` : ''}</b><div class="bs-line"><span>Date and time</span><b>${mealDateTime(item.completedAt)}</b></div>${item.items.map(row => `<div class="bs-line"><span>${escapeHtml(row.name)}, ${Number(row.amount)} ${escapeHtml(row.unit)}</span><b>${String.fromCharCode(8377)}${Number(row.price).toFixed(2)}</b></div>`).join('')}<div class="bs-line"><span>Total amount</span><b>${String.fromCharCode(8377)}${Number(item.total).toFixed(2)}</b></div><div class="bs-line"><span>Next bazaar</span><b>${escapeHtml(item.nextMemberName || '—')}</b></div></div></article>`).join('');
     const todayItems = mealDayState?.bazaar?.items || [];
     const total = todayItems.reduce((sum, item) => sum + Number(item.price || 0), 0);
+    const editingBazaarItem = todayItems.find(item => String(item.id) === String(bazaarEditingItemId));
     const memberNames = new Map(mealFlow.members.map(member => [Number(member.id), member.name]));
     const canAddMeal = mealFlow.phase === 'meal' && Number(currentTurn?.id) === me;
     const sectionTabs = `<div class="bs-tabs meal-section-tabs"><button data-meal-view="meal" class="${mealView.startsWith('meal') ? 'on' : ''}">Meal</button><button data-meal-view="bazaar" class="${mealView.startsWith('bazaar') || mealView === 'your-bazaar' ? 'on' : ''}">Bazaar</button></div>`;
@@ -819,7 +821,13 @@
     const mealSlotOptions = ['Lunch', 'Dinner'].filter(slot => !(mealFlow.mealSlots || []).includes(slot));
     const mealStatus = `<div class="bs-card"><div class="bs-more">${['Lunch', 'Dinner'].map(slot => `<div class="bs-line"><span>${slot}</span><b>${(mealFlow.mealSlots || []).includes(slot) ? 'Added' : 'Not added'}</b></div>`).join('')}</div></div>`;
     const bazaarList = myBazaar
-      ? `<p>Today Your Bazaar</p><div class="field"><label>Item name</label><input id="bazaarName"></div><div class="form-grid"><div class="field"><label>Quantity</label><input id="bazaarAmount" type="number" min="0.01" step="any"></div><div class="field"><label>Unit</label><select id="bazaarUnit"><option>kg</option><option>gm</option><option>litre</option><option>pcs</option></select></div></div><div class="field"><label>Price</label><input id="bazaarPrice" type="number" min="0" step="0.01"></div><button class="primary" data-bazaar-add>Add item</button>${todayItems.length ? `<div class="bs-card"><div class="bs-more">${todayItems.map(item => `<div class="bs-line"><span>${escapeHtml(item.name)}, ${Number(item.amount)} ${escapeHtml(item.unit)}</span><span>${String.fromCharCode(8377)}${Number(item.price).toFixed(2)} ${bazaarListEditing ? `<button class="secondary" data-bazaar-edit="${attr(String(item.id))}">Edit</button> <button class="secondary" data-bazaar-delete="${attr(String(item.id))}">Remove</button>` : ''}</span></div>`).join('')}<div class="bs-line"><b>Total amount</b><b>${String.fromCharCode(8377)}${total.toFixed(2)}</b></div><div class="bazaar-actions"><button class="secondary" data-bazaar-edit-list>${bazaarListEditing ? 'Finish editing' : 'Edit'}</button><button class="bs-done" data-bazaar-complete>Complete</button></div></div></div>` : '<div class="empty-note">No items added yet.</div>'}`
+      ? `<p>Today Your Bazaar</p>
+        <div class="field"><label>Item name</label><input id="bazaarName" value="${attr(editingBazaarItem?.name || '')}"></div>
+        <div class="form-grid"><div class="field"><label>Quantity</label><input id="bazaarAmount" type="number" min="0.01" step="any" value="${attr(String(editingBazaarItem?.amount ?? ''))}"></div>
+        <div class="field"><label>Unit</label><select id="bazaarUnit">${['kg', 'gm', 'litre', 'pcs'].map(unit => `<option ${editingBazaarItem?.unit === unit ? 'selected' : ''}>${unit}</option>`).join('')}</select></div></div>
+        <div class="field"><label>Price</label><input id="bazaarPrice" type="number" min="0" step="0.01" value="${attr(String(editingBazaarItem?.price ?? ''))}"></div>
+        <button class="primary" data-bazaar-add>${editingBazaarItem ? 'Update item' : 'Add item'}</button>
+        ${todayItems.length ? `<div class="bs-card"><div class="bs-more">${todayItems.map(item => `<div class="bs-line"><span>${escapeHtml(item.name)}, ${Number(item.amount)} ${escapeHtml(item.unit)}</span><span>${String.fromCharCode(8377)}${Number(item.price).toFixed(2)} ${bazaarListEditing ? `<button class="secondary" data-bazaar-edit="${attr(String(item.id))}">Edit</button> <button class="secondary" data-bazaar-delete="${attr(String(item.id))}">Remove</button>` : ''}</span></div>`).join('')}<div class="bs-line"><b>Total amount</b><b>${String.fromCharCode(8377)}${total.toFixed(2)}</b></div><div class="bazaar-actions"><button class="secondary" data-bazaar-edit-list>${bazaarListEditing ? 'Finish editing' : 'Edit'}</button><button class="bs-done" data-bazaar-complete>Complete</button></div></div></div>` : '<div class="empty-note">No items added yet.</div>'}`
       : `<div class="empty-note">${pendingForMe ? 'Accept this Bazaar handover from My Undertaking first.' : !mealFlow.sequence.length ? 'Save the Meal System Sequence first.' : mealFlow.phase === 'meal' ? `${escapeHtml(currentTurn?.name || 'The assigned member')} has to add Lunch and Dinner first.` : `Today is ${escapeHtml(memberNames.get(ownerId) || 'another member')}'s Bazaar.`}</div>`;
     const content = mealView === 'meal'
       ? `${sectionTabs}${mealTabs}${sequenceRows}`
@@ -865,20 +873,21 @@
     });
     $('contentPage').querySelector('[data-bazaar-add]')?.addEventListener('click', async () => {
       const name = $('bazaarName').value.trim(); const amount = Number($('bazaarAmount').value); const price = Number($('bazaarPrice').value);
-      try { const result = await mealApi(`/${mealDateKey()}/bazaar/items`, { method: 'POST', body: JSON.stringify({ name, amount, price, unit: $('bazaarUnit').value }) }); mealDayState = result.mealDay; mealLoadedAt = Date.now(); renderMealPage('bazaar-add'); }
+      const itemId = bazaarEditingItemId;
+      const path = itemId ? `/${mealDateKey()}/bazaar/items/${encodeURIComponent(itemId)}` : `/${mealDateKey()}/bazaar/items`;
+      try {
+        const result = await mealApi(path, { method: itemId ? 'PATCH' : 'POST', body: JSON.stringify({ name, amount, price, unit: $('bazaarUnit').value }) });
+        bazaarEditingItemId = null; mealDayState = result.mealDay; mealLoadedAt = Date.now(); renderMealPage('bazaar-add');
+      }
       catch (error) { toast(error.message); }
     });
-    $('contentPage').querySelectorAll('[data-bazaar-edit]').forEach(button => button.addEventListener('click', async () => {
-      const item = todayItems.find(row => String(row.id) === button.dataset.bazaarEdit);
-      const name = window.prompt('Item name', item?.name || ''); if (name === null) return;
-      const amount = Number(window.prompt('Quantity', String(item?.amount || ''))); if (!amount) return;
-      const price = Number(window.prompt('Price', String(item?.price || ''))); if (!Number.isFinite(price)) return;
-      try { const result = await mealApi(`/${mealDateKey()}/bazaar/items/${encodeURIComponent(button.dataset.bazaarEdit)}`, { method: 'PATCH', body: JSON.stringify({ name, amount, price, unit: item?.unit || 'kg' }) }); mealDayState = result.mealDay; mealLoadedAt = Date.now(); renderMealPage('bazaar-add'); }
-      catch (error) { toast(error.message); }
+    $('contentPage').querySelectorAll('[data-bazaar-edit]').forEach(button => button.addEventListener('click', () => {
+      bazaarEditingItemId = button.dataset.bazaarEdit;
+      renderMealPage('bazaar-add');
     }));
     $('contentPage').querySelectorAll('[data-bazaar-delete]').forEach(button => button.addEventListener('click', async () => {
       if (!window.confirm('Delete this Bazaar item?')) return;
-      try { const result = await mealApi(`/${mealDateKey()}/bazaar/items/${encodeURIComponent(button.dataset.bazaarDelete)}`, { method: 'DELETE' }); mealDayState = result.mealDay; mealLoadedAt = Date.now(); renderMealPage('bazaar-add'); }
+      try { const result = await mealApi(`/${mealDateKey()}/bazaar/items/${encodeURIComponent(button.dataset.bazaarDelete)}`, { method: 'DELETE' }); if (String(bazaarEditingItemId) === String(button.dataset.bazaarDelete)) bazaarEditingItemId = null; mealDayState = result.mealDay; mealLoadedAt = Date.now(); renderMealPage('bazaar-add'); }
       catch (error) { toast(error.message); }
     }));
     $('contentPage').querySelector('[data-bazaar-edit-list]')?.addEventListener('click', () => {
