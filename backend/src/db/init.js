@@ -84,6 +84,15 @@ async function init() {
       await conn.query('ALTER TABLE members ADD COLUMN photo_url MEDIUMTEXT NULL AFTER dob');
     }
 
+    const [ruleTitleCols] = await conn.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'rules' AND COLUMN_NAME = 'rule_title'`,
+      [dbName]
+    );
+    if (ruleTitleCols.length === 0) {
+      await conn.query("ALTER TABLE rules ADD COLUMN rule_title VARCHAR(160) NOT NULL DEFAULT '' AFTER room_id");
+    }
+
     const [choreMemberCols] = await conn.query(
       `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'chore_members' AND COLUMN_NAME = 'sequence_order'`,
@@ -111,6 +120,41 @@ async function init() {
     if (creatorConstraints.length === 0) {
       await conn.query(
         'ALTER TABLE chores ADD CONSTRAINT fk_chores_creator FOREIGN KEY (created_by_member_id) REFERENCES members(id) ON DELETE SET NULL'
+      );
+    }
+
+    const [handoverCols] = await conn.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'chores'
+         AND COLUMN_NAME IN ('handover_status', 'handover_by_member_id', 'handover_to_member_id')`,
+      [dbName]
+    );
+    const existingHandoverCols = new Set(handoverCols.map((column) => column.COLUMN_NAME));
+    if (!existingHandoverCols.has('handover_status')) {
+      await conn.query("ALTER TABLE chores ADD COLUMN handover_status ENUM('draft', 'pending') NULL DEFAULT NULL");
+    }
+    if (!existingHandoverCols.has('handover_by_member_id')) {
+      await conn.query('ALTER TABLE chores ADD COLUMN handover_by_member_id BIGINT UNSIGNED NULL');
+    }
+    if (!existingHandoverCols.has('handover_to_member_id')) {
+      await conn.query('ALTER TABLE chores ADD COLUMN handover_to_member_id BIGINT UNSIGNED NULL');
+    }
+    const [handoverConstraints] = await conn.query(
+      `SELECT COLUMN_NAME, CONSTRAINT_NAME FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'chores'
+         AND REFERENCED_TABLE_NAME = 'members'
+         AND COLUMN_NAME IN ('handover_by_member_id', 'handover_to_member_id')`,
+      [dbName]
+    );
+    const constrainedHandoverCols = new Set(handoverConstraints.map((column) => column.COLUMN_NAME));
+    if (!constrainedHandoverCols.has('handover_by_member_id')) {
+      await conn.query(
+        'ALTER TABLE chores ADD CONSTRAINT fk_chores_handover_by FOREIGN KEY (handover_by_member_id) REFERENCES members(id) ON DELETE SET NULL'
+      );
+    }
+    if (!constrainedHandoverCols.has('handover_to_member_id')) {
+      await conn.query(
+        'ALTER TABLE chores ADD CONSTRAINT fk_chores_handover_to FOREIGN KEY (handover_to_member_id) REFERENCES members(id) ON DELETE SET NULL'
       );
     }
     if (addedChoreCreatorColumn) {

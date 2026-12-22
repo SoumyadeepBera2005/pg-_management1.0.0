@@ -99,8 +99,11 @@ export async function getBillsSnapshot(conn, roomId) {
 
 export async function getChoresSnapshot(conn, roomId) {
   const [chores] = await conn.query(
-    `SELECT c.*, creator.name AS created_by_name
+    `SELECT c.*, creator.name AS created_by_name,
+            handover_by.name AS handover_by_name, handover_to.name AS handover_to_name
      FROM chores c LEFT JOIN members creator ON creator.id = c.created_by_member_id
+     LEFT JOIN members handover_by ON handover_by.id = c.handover_by_member_id
+     LEFT JOIN members handover_to ON handover_to.id = c.handover_to_member_id
      WHERE c.room_id = ? ORDER BY c.sort_order ASC, c.id ASC`,
     [roomId]
   );
@@ -123,6 +126,9 @@ export async function getChoresSnapshot(conn, roomId) {
       return { id: chore.id, n: chore.name, type: chore.chore_type, createdByMemberId: chore.created_by_member_id,
         createdByName: chore.created_by_name || '', sh: assigned.map(member => member.member_name),
         done, turn: chore.turn_member_name || undefined, next: chore.next_member_name || undefined,
+        handoverStatus: chore.handover_status || null, handoverByMemberId: chore.handover_by_member_id || null,
+        handoverByName: chore.handover_by_name || '', handoverToMemberId: chore.handover_to_member_id || null,
+        handoverToName: chore.handover_to_name || '',
         part: done, last: parseJson(chore.last_json, null) };
     }),
     choreHistory: history.map(item => ({ id: item.id, c: item.chore_name, type: item.chore_type,
@@ -202,7 +208,7 @@ export async function hydrateRoom(conn, roomId) {
   );
 
   const [ruleRows] = await conn.query(
-    `SELECT id, rule_text FROM rules WHERE room_id = ? ORDER BY sort_order ASC, id ASC`,
+    `SELECT id, rule_title, rule_text FROM rules WHERE room_id = ? ORDER BY sort_order ASC, id ASC`,
     [roomId]
   );
 
@@ -298,6 +304,8 @@ export async function hydrateRoom(conn, roomId) {
     })),
     rules: ruleRows.map((ru) => ({
       id: ru.id,
+      title: ru.rule_title || String(ru.rule_text).slice(0, 80),
+      details: ru.rule_text,
       text: ru.rule_text,
     })),
     mealDay,

@@ -101,6 +101,8 @@ input,select,textarea{width:100%;height:54px;border:1px solid var(--line);border
 .quick-action strong{font-size:13px;line-height:1.25}
 .home-secondary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px}
 .secondary-action{min-height:88px;border:1.5px solid #d5dfea;border-radius:16px;background:#fff;padding:15px;display:flex;align-items:center;gap:12px;text-align:left;color:#26384a;font-weight:800;box-shadow:0 8px 22px #162b3d12;transition:transform .18s,border-color .18s,box-shadow .18s}
+.home-responsibility-card{border-width:2px!important;border-color:#cfdae7!important;box-shadow:0 9px 24px #162b3d18!important}
+.home-enquiry-grid{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:27px}
 .secondary-action:hover{transform:translateY(-3px);border-color:#f3a23c;box-shadow:0 13px 28px #162b3d1c}
 .secondary-action .quick-icon{flex:0 0 39px;background:#fff3e6;color:#c36b13}
 .page-back{display:inline-flex;align-items:center;gap:8px;border:0;background:#f1f5f8;color:#2b536d;border-radius:11px;padding:10px 14px;font-weight:800;margin:0 0 20px}
@@ -121,7 +123,7 @@ input,select,textarea{width:100%;height:54px;border:1px solid var(--line);border
 .chat-compose{display:flex;gap:7px;padding:10px;border-top:1px solid #e9eef2;background:#fff}
 .chat-compose input{height:42px;min-width:0;border-radius:11px;font-size:12px}
 .chat-compose button{width:43px;flex:0 0 43px;border:0;border-radius:11px;background:#087fa5;color:#fff;font-size:17px}
-@media(max-width:650px){.home-hero{min-height:225px;border-radius:0 0 20px 20px}.quick-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.home-secondary-grid{grid-template-columns:1fr}.secondary-action{min-height:70px}.floating-chat{right:13px;bottom:84px}.chat-window{height:390px}}
+@media(max-width:650px){.home-hero{min-height:225px;border-radius:0 0 20px 20px}.quick-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.home-secondary-grid{grid-template-columns:1fr}.home-enquiry-grid{grid-template-columns:1fr}.secondary-action{min-height:70px}.floating-chat{right:13px;bottom:84px}.chat-window{height:390px}}
 
 
 /* Plain-text app identity and member names at the end of the home page */
@@ -389,6 +391,7 @@ $('chatForm').addEventListener('submit',e=>{
 .bs-tabs{position:sticky;top:8px;z-index:4;display:grid;grid-template-columns:repeat(3,1fr);background:#f5edd4;border-radius:15px;padding:4px;margin-bottom:16px}
 .bs-tabs button{border:0;background:none;height:42px;border-radius:12px;font-size:12.5px;font-weight:800;color:#77796f}.bs-tabs .on{background:#fff;color:#a65308;box-shadow:0 2px 8px #473c1b1f}
 .bs-card{border:1px solid #e8dfca;border-radius:18px;background:#fff;margin-bottom:10px;overflow:hidden}
+.bs-select{width:100%;min-height:48px;margin:4px 0 10px;padding:0 14px;border:1px solid #ded9c9;border-radius:12px;background:#fff;color:#202820;font:inherit}
 .bs-row{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;height:76px;padding:0 16px;border:0;background:none;text-align:left;color:inherit}
 .bs-row>span:first-child{min-width:0;flex:1}.bs-row b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bs small{display:block;color:#77796f;font-size:12px;margin-top:4px}
 .bs-amt{font-size:18px;font-weight:850;text-align:right;white-space:nowrap}

@@ -8,7 +8,9 @@ const router = Router();
 router.get('/', requireAuth, async (req, res, next) => {
   try {
     const [rows] = await pool.query(
-      'SELECT id, rule_text AS text FROM rules WHERE room_id = ? ORDER BY sort_order ASC, id ASC',
+      `SELECT id, COALESCE(NULLIF(rule_title, ''), LEFT(rule_text, 80)) AS title,
+              rule_text AS details
+       FROM rules WHERE room_id = ? ORDER BY sort_order ASC, id ASC`,
       [req.auth.roomId]
     );
     return res.json({ rules: rows });
@@ -18,8 +20,10 @@ router.get('/', requireAuth, async (req, res, next) => {
 });
 
 router.post('/', requireAuth, requireAdmin, async (req, res, next) => {
-  const text = String(req.body?.text || '').trim();
-  if (!text) return res.status(400).json({ error: 'Rule text is required' });
+  const title = String(req.body?.title || '').trim();
+  const details = String(req.body?.details || req.body?.text || '').trim();
+  if (!title || title.length > 160) return res.status(400).json({ error: 'Enter a rule title of up to 160 characters.' });
+  if (!details || details.length > 5000) return res.status(400).json({ error: 'Enter rule details of up to 5000 characters.' });
 
   let conn;
   try {
@@ -30,8 +34,8 @@ router.post('/', requireAuth, requireAdmin, async (req, res, next) => {
     );
     const sortOrder = Number(maxRows[0].max_order) + 1;
     await conn.query(
-      'INSERT INTO rules (room_id, rule_text, sort_order) VALUES (?, ?, ?)',
-      [req.auth.roomId, text, sortOrder]
+      'INSERT INTO rules (room_id, rule_title, rule_text, sort_order) VALUES (?, ?, ?, ?)',
+      [req.auth.roomId, title, details, sortOrder]
     );
     const state = await hydrateRoom(conn, req.auth.roomId);
     return res.status(201).json(state);
@@ -44,14 +48,17 @@ router.post('/', requireAuth, requireAdmin, async (req, res, next) => {
 
 router.patch('/:id', requireAuth, requireAdmin, async (req, res, next) => {
   const ruleId = Number(req.params.id);
-  const text = String(req.body?.text || '').trim();
-  if (!text) return res.status(400).json({ error: 'Rule text is required' });
+  const title = String(req.body?.title || '').trim();
+  const details = String(req.body?.details || req.body?.text || '').trim();
+  if (!title || title.length > 160) return res.status(400).json({ error: 'Enter a rule title of up to 160 characters.' });
+  if (!details || details.length > 5000) return res.status(400).json({ error: 'Enter rule details of up to 5000 characters.' });
 
   let conn;
   try {
     conn = await pool.getConnection();
-    await conn.query('UPDATE rules SET rule_text = ? WHERE id = ? AND room_id = ?', [
-      text,
+    await conn.query('UPDATE rules SET rule_title = ?, rule_text = ? WHERE id = ? AND room_id = ?', [
+      title,
+      details,
       ruleId,
       req.auth.roomId,
     ]);

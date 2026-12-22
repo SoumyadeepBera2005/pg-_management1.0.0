@@ -109,7 +109,7 @@ router.patch('/:id', requireAuth, async (req, res, next) => {
       'SELECT member_name, completed_at, sequence_order FROM chore_members WHERE chore_id = ? ORDER BY sequence_order ASC FOR UPDATE',
       [choreId]
     );
-    if (existing.last_json != null || oldMemberRows.some(member => member.completed_at != null)) {
+    if (existing.last_json != null || existing.handover_status || oldMemberRows.some(member => member.completed_at != null)) {
       await conn.rollback();
       return res.status(409).json({ error: 'This task cannot be edited after work has started.' });
     }
@@ -162,7 +162,7 @@ router.delete('/:id', requireAuth, async (req, res, next) => {
     conn = await pool.getConnection();
     await conn.beginTransaction();
     const [rows] = await conn.query(
-      'SELECT id, created_by_member_id, last_json FROM chores WHERE id = ? AND room_id = ? LIMIT 1 FOR UPDATE',
+      'SELECT id, created_by_member_id, last_json, handover_status FROM chores WHERE id = ? AND room_id = ? LIMIT 1 FOR UPDATE',
       [choreId, req.auth.roomId]
     );
     if (rows.length === 0) {
@@ -177,11 +177,173 @@ router.delete('/:id', requireAuth, async (req, res, next) => {
       'SELECT completed_at FROM chore_members WHERE chore_id = ? FOR UPDATE',
       [choreId]
     );
-    if (rows[0].last_json != null || members.some(member => member.completed_at != null)) {
+    if (rows[0].last_json != null || rows[0].handover_status || members.some(member => member.completed_at != null)) {
       await conn.rollback();
       return res.status(409).json({ error: 'This task cannot be deleted after work has started.' });
     }
     await conn.query('DELETE FROM chores WHERE id = ? AND room_id = ?', [choreId, req.auth.roomId]);
+    await conn.commit();
+    return res.json(await getChoresSnapshot(conn, req.auth.roomId));
+  } catch (err) {
+    if (conn) await conn.rollback().catch(() => {});
+    return next(err);
+  } finally {
+    if (conn) conn.release();
+  }
+});
+
+router.post('/:id/handover', requireAuth, async (req, res, next) => {
+  const choreId = Number(req.params.id);
+  let conn;
+  try {
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    const [rows] = await conn.query(
+      'SELECT * FROM chores WHERE id = ? AND room_id = ? LIMIT 1 FOR UPDATE',
+      [choreId, req.auth.roomId]
+    );
+    if (!rows.length) {
+      await conn.rollback();
+      return res.status(404).json({ error: 'Task not found' });
+    }
+    const chore = rows[0];
+    const [sequence] = await conn.query(
+      'SELECT member_name, sequence_order FROM chore_members WHERE chore_id = ? ORDER BY sequence_order ASC, member_name ASC FOR UPDATE',
+      [choreId]
+    );
+    const currentIndex = sequence.findIndex(member => member.member_name === req.auth.memberName);
+    if (currentIndex < 0 || chore.turn_member_name !== req.auth.memberName) {
+      await conn.rollback();
+      return res.status(403).json({ error: 'Only the member whose turn it is can hand over this task.' });
+    }
+    if (chore.handover_status) {
+      await conn.rollback();
+      return res.status(409).json({ error: 'This task is already being handed over.' });
+    }
+    if (sequence.length < 2) {
+      await conn.rollback();
+      return res.status(400).json({ error: 'Add another member to this task before handing it over.' });
+    }
+    const nextMember = sequence[(currentIndex + 1) % sequence.length];
+    const [targetRows] = await conn.query(
+      'SELECT id FROM members WHERE room_id = ? AND name = ? LIMIT 1',
+      [req.auth.roomId, nextMember.member_name]
+    );
+    if (!targetRows.length) {
+      await conn.rollback();
+      return res.status(409).json({ error: 'The next assigned member is no longer in this PG / Mess.' });
+    }
+    await conn.query(
+      `UPDATE chores SET handover_status = 'draft', handover_by_member_id = ?, handover_to_member_id = ?
+       WHERE id = ? AND room_id = ?`,
+      [req.auth.memberId, targetRows[0].id, choreId, req.auth.roomId]
+    );
+    await conn.commit();
+    return res.json(await getChoresSnapshot(conn, req.auth.roomId));
+  } catch (err) {
+    if (conn) await conn.rollback().catch(() => {});
+    return next(err);
+  } finally {
+    if (conn) conn.release();
+  }
+});
+
+router.post('/:id/delegate', requireAuth, async (req, res, next) => {
+  const choreId = Number(req.params.id);
+  const targetName = String(req.body?.memberName || '').trim();
+  if (!targetName) return res.status(400).json({ error: 'Choose a member to receive this task.' });
+  let conn;
+  try {
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    const [rows] = await conn.query(
+      'SELECT * FROM chores WHERE id = ? AND room_id = ? LIMIT 1 FOR UPDATE',
+      [choreId, req.auth.roomId]
+    );
+    if (!rows.length) {
+      await conn.rollback();
+      return res.status(404).json({ error: 'Task not found' });
+    }
+    const chore = rows[0];
+    if (chore.handover_status !== 'draft' || Number(chore.handover_by_member_id) !== Number(req.auth.memberId)) {
+      await conn.rollback();
+      return res.status(403).json({ error: 'This task is not waiting for your handover.' });
+    }
+    const [assigned] = await conn.query(
+      'SELECT member_name FROM chore_members WHERE chore_id = ? ORDER BY sequence_order ASC, member_name ASC',
+      [choreId]
+    );
+    if (!assigned.some(member => member.member_name === targetName)) {
+      await conn.rollback();
+      return res.status(400).json({ error: 'Choose a member assigned to this task.' });
+    }
+    if (targetName === req.auth.memberName) {
+      await conn.rollback();
+      return res.status(400).json({ error: 'Choose another member to receive this task.' });
+    }
+    const [targets] = await conn.query(
+      'SELECT id FROM members WHERE room_id = ? AND name = ? LIMIT 1',
+      [req.auth.roomId, targetName]
+    );
+    if (!targets.length) {
+      await conn.rollback();
+      return res.status(404).json({ error: 'That member is no longer in this PG / Mess.' });
+    }
+    await conn.query(
+      `UPDATE chores SET handover_status = 'pending', handover_to_member_id = ?
+       WHERE id = ? AND room_id = ?`,
+      [targets[0].id, choreId, req.auth.roomId]
+    );
+    await addNotification(conn, req.auth.roomId, `${req.auth.memberName} handed over “${chore.name}” to ${targetName}`);
+    await conn.commit();
+    sendPushToMember(conn, req.auth.roomId, targetName, {
+      title: 'UpKeep · Task handed over', body: `${req.auth.memberName} handed over “${chore.name}” to you.`,
+      url: '/undertaking',
+    }).catch(() => {});
+    return res.json(await getChoresSnapshot(conn, req.auth.roomId));
+  } catch (err) {
+    if (conn) await conn.rollback().catch(() => {});
+    return next(err);
+  } finally {
+    if (conn) conn.release();
+  }
+});
+
+router.post('/:id/accept', requireAuth, async (req, res, next) => {
+  const choreId = Number(req.params.id);
+  let conn;
+  try {
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    const [rows] = await conn.query(
+      'SELECT * FROM chores WHERE id = ? AND room_id = ? LIMIT 1 FOR UPDATE',
+      [choreId, req.auth.roomId]
+    );
+    if (!rows.length) {
+      await conn.rollback();
+      return res.status(404).json({ error: 'Task not found' });
+    }
+    const chore = rows[0];
+    if (chore.handover_status !== 'pending' || Number(chore.handover_to_member_id) !== Number(req.auth.memberId)) {
+      await conn.rollback();
+      return res.status(403).json({ error: 'This task was not handed over to you.' });
+    }
+    const [sequence] = await conn.query(
+      'SELECT member_name FROM chore_members WHERE chore_id = ? ORDER BY sequence_order ASC, member_name ASC',
+      [choreId]
+    );
+    const turnIndex = sequence.findIndex(member => member.member_name === req.auth.memberName);
+    if (turnIndex < 0) {
+      await conn.rollback();
+      return res.status(409).json({ error: 'You are no longer assigned to this task.' });
+    }
+    const nextName = sequence[(turnIndex + 1) % sequence.length]?.member_name || req.auth.memberName;
+    await conn.query(
+      `UPDATE chores SET turn_member_name = ?, next_member_name = ?, handover_status = NULL,
+       handover_by_member_id = NULL, handover_to_member_id = NULL WHERE id = ? AND room_id = ?`,
+      [req.auth.memberName, nextName, choreId, req.auth.roomId]
+    );
+    await addNotification(conn, req.auth.roomId, `${req.auth.memberName} accepted “${chore.name}” and it is now their turn`);
     await conn.commit();
     return res.json(await getChoresSnapshot(conn, req.auth.roomId));
   } catch (err) {
@@ -207,6 +369,10 @@ router.post('/:id/complete', requireAuth, async (req, res, next) => {
       return res.status(404).json({ error: 'Task not found' });
     }
     const chore = rows[0];
+    if (chore.handover_status) {
+      await conn.rollback();
+      return res.status(409).json({ error: 'Accept or finish the task handover before marking it complete.' });
+    }
     const [cmRows] = await conn.query(
       'SELECT member_name, completed_at, sequence_order FROM chore_members WHERE chore_id = ? ORDER BY sequence_order ASC, member_name ASC FOR UPDATE',
       [choreId]

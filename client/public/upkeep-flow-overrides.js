@@ -25,6 +25,7 @@
   let editingTaskMembers = [];
   let expandedTaskId = null;
   let expandedTaskHistoryId = null;
+  let taskLifecycleSyncBusy = false;
   let syncedBillData = null;
   let syncedTaskData = null;
   let volatileDb = null;
@@ -161,6 +162,9 @@
       return {
         id: String(task.id), name: task.n, seq: sequence, names: namesByPhone,
         type: task.type, createdBy: task.createdByMemberId, createdByName: task.createdByName || previousById.get(String(task.id))?.createdByName || '',
+        handoverStatus: task.handoverStatus || null,
+        handoverBy: phoneForName(task.handoverByName, members), handoverTo: phoneForName(task.handoverToName, members),
+        handoverByName: task.handoverByName || '', handoverToName: task.handoverToName || '',
         done: Object.fromEntries(Object.entries(task.done || {}).map(([name, at]) => [phoneForName(name, members), at]).filter(([phone]) => phone)),
         turn: Math.max(0, sequenceNames.indexOf(current)), to: null,
         by: 'Community', at: previousById.get(String(task.id))?.at || Date.now(), last: task.last || null,
@@ -177,6 +181,28 @@
       try { localStorage.setItem(storageKey, nextValue); } catch { /* synced memory state remains usable */ }
     }
     return changed;
+  }
+
+  function renderHandoverTasks(page) {
+    const isDelegation = page === 'delegation';
+    const tasks = (syncedTaskData?.tasks || []).filter(task => isDelegation
+      ? task.handoverStatus === 'draft' && task.handoverBy === currentUser.phone
+      : task.handoverStatus === 'pending' && task.handoverTo === currentUser.phone);
+    const cards = tasks.map(task => {
+      const members = task.seq || [];
+      const nameFor = phone => task.names?.[phone] || 'Member';
+      const suggested = task.handoverTo || members[(Number(task.turn) + 1) % Math.max(1, members.length)];
+      const details = isDelegation
+        ? `<div class="bs-line"><span>Delegate member</span></div><select class="bs-select" data-upkeep-delegate-member="${attr(task.id)}">${members.filter(phone => phone !== currentUser.phone).map(phone => `<option value="${attr(nameFor(phone))}" ${phone === suggested ? 'selected' : ''}>${escapeHtml(nameFor(phone))}${phone === suggested ? ' · Next turn' : ''}</option>`).join('')}</select><button class="bs-done" data-upkeep-delegate-done="${attr(task.id)}">Delegate Done</button>`
+        : `<div class="bs-line"><span>Delegated by</span><b>${escapeHtml(task.handoverByName || 'Member')}</b></div><button class="bs-done" data-upkeep-accept-task="${attr(task.id)}">Accept</button>`;
+      const sub = isDelegation ? `Choose who takes over · Suggested: ${escapeHtml(nameFor(suggested))}` : 'This task was handed over to you';
+      return `<article class="bs-card"><div class="bs-row"><span><b>${escapeHtml(task.name)}</b><small>${sub}</small></span></div><div class="bs-more">${details}</div></article>`;
+    }).join('');
+    const title = isDelegation ? 'Your Delegation' : 'Your Undertaking';
+    const empty = isDelegation ? 'You have no tasks waiting to be handed over.' : 'You have no task handovers to accept.';
+    pageShell(title, isDelegation ? 'Choose a member for the next turn and hand over the task.' : 'Accept a handed over task to make it your turn.',
+      cards || `<div class="bs-card"><div class="empty-note">${empty}</div></div>`);
+    $('contentPage').classList.add('bsw');
   }
 
   async function syncSharedManagement() {
@@ -201,11 +227,65 @@
     if (tasksChanged && heading === 'Tasks History' && workspace?.querySelector('[data-upkeep-task-tab="history"].on')) {
       renderSharedList('mytasks', 'history');
     }
+    if (tasksChanged && heading === 'Your Delegation') renderHandoverTasks('delegation');
+    if (tasksChanged && heading === 'Your Undertaking') renderHandoverTasks('undertaking');
     if (billsChanged && heading === 'Bill Sharing' && workspace?.querySelector('[data-tab="all"].on')) {
       workspace.querySelector('[data-tab="all"]')?.click();
     }
     if (tasksChanged && heading === 'Task Manage' && workspace?.querySelector('[data-tab="all"].on')) {
       workspace.querySelector('[data-tab="all"]')?.click();
+    }
+  }
+
+  async function syncVisibleTaskPage() {
+    if (taskLifecycleSyncBusy || !apiToken() || !currentUser || $('homePage')?.style.display !== 'none') return;
+    const workspace = $('contentPage');
+    const heading = workspace?.querySelector('h1')?.textContent;
+    const isTaskPage = ['Your Task', 'Task Manage', 'Tasks History', 'Your Delegation', 'Your Undertaking'].includes(heading);
+    if (!isTaskPage) return;
+    taskLifecycleSyncBusy = true;
+    try {
+      const response = await fetch(apiUrl('/api/chores'), { headers: { Authorization: `Bearer ${apiToken()}` } });
+      const state = await response.json();
+      if (!response.ok || !applyTasksState(state)) return;
+      if (heading === 'Your Task') renderSharedList('mytasks');
+      else if (heading === 'Your Delegation') renderHandoverTasks('delegation');
+      else if (heading === 'Your Undertaking') renderHandoverTasks('undertaking');
+      else if (heading === 'Task Manage' && workspace.querySelector('[data-upkeep-task-tab="all"].on')) renderSharedList('mytasks', 'all');
+      else if (heading === 'Tasks History' && workspace.querySelector('[data-upkeep-task-tab="history"].on')) renderSharedList('mytasks', 'history');
+    } catch (error) {
+      console.warn('Could not refresh the visible task page:', error);
+    } finally {
+      taskLifecycleSyncBusy = false;
+    }
+  }
+
+  let reportRefreshBusy = false;
+  async function refreshVisibleReportPage() {
+    if (reportRefreshBusy || reportTab !== 'mine' || !apiToken() || $('contentPage')?.querySelector('h1')?.textContent !== 'Report') return;
+    reportRefreshBusy = true;
+    const previous = JSON.stringify(reportsOnMe);
+    try {
+      await loadReportsOnMe();
+      if (previous !== JSON.stringify(reportsOnMe) && reportTab === 'mine') renderReportPage('mine');
+    } catch (error) {
+      console.warn('Could not refresh reports on this member:', error);
+    } finally {
+      reportRefreshBusy = false;
+    }
+  }
+  let rulesRefreshBusy = false;
+  async function refreshVisibleRulesPage() {
+    if (rulesRefreshBusy || !apiToken() || rulesPageTab !== 'view' || $('contentPage')?.querySelector('h1')?.textContent !== 'Rule Inform') return;
+    rulesRefreshBusy = true;
+    const previous = JSON.stringify(rulesPageItems);
+    try {
+      await loadRulesPageItems();
+      if (previous !== JSON.stringify(rulesPageItems) && rulesPageTab === 'view') renderRulesPage('view');
+    } catch (error) {
+      console.warn('Could not refresh community rules:', error);
+    } finally {
+      rulesRefreshBusy = false;
     }
   }
 
@@ -269,7 +349,7 @@
               : !bill.paid?.[currentUser.phone]))
       : taskHistoryView ? data.history || []
         : allTasksView ? data.tasks || []
-          : (data.tasks || []).filter(task => task.seq?.length && task.seq[Number(task.turn) || 0] === currentUser.phone);
+          : (data.tasks || []).filter(task => !task.handoverStatus && task.seq?.length && task.seq[Number(task.turn) || 0] === currentUser.phone);
     const list = entries.slice().reverse().map(item => {
       if (isBills) {
         if (historyView) {
@@ -330,11 +410,15 @@
       const currentName = item.names?.[currentPhone] || '\u2014';
       const nextName = item.names?.[nextPhone] || currentName;
       const due = currentPhone === currentUser.phone;
-      const status = due
-        ? `Current turn: You \u00b7 Next turn: ${escapeHtml(nextName)}`
-        : `Current turn: ${escapeHtml(currentName)} \u00b7 Next turn: ${escapeHtml(nextName)}`;
+      const status = item.handoverStatus === 'pending'
+        ? `Current turn: ${escapeHtml(currentName)} \u00b7 Next turn: ${escapeHtml(nextName)} \u00b7 handed over to ${escapeHtml(item.handoverToName || 'member')}`
+        : item.handoverStatus === 'draft'
+          ? `Current turn: ${escapeHtml(currentName)} \u00b7 Next turn: ${escapeHtml(nextName)} \u00b7 handover in progress`
+          : due
+            ? `Current turn: You \u00b7 Next turn: ${escapeHtml(nextName)}`
+            : `Current turn: ${escapeHtml(currentName)} \u00b7 Next turn: ${escapeHtml(nextName)}`;
       if (allTasksView) {
-        const started = Boolean(item.last?.t || Object.values(item.done || {}).some(Boolean));
+        const started = Boolean(item.last?.t || item.handoverStatus || Object.values(item.done || {}).some(Boolean));
         const editing = String(editingTaskId) === String(item.id);
         const taskDetails = `<div class="bs-more"><div class="bs-line"><span>Current turn</span><b>${escapeHtml(currentName)}</b></div><div class="bs-line"><span>Next turn</span><b>${escapeHtml(nextName)}</b></div><div class="bs-line"><span>Assigned sequence</span><b>${item.seq.map((phone, index) => `${index + 1}. ${escapeHtml(item.names?.[phone] || 'Member')}`).join('<br>')}</b></div><div class="bs-line"><span>Status</span><b>${started ? 'Started' : 'Not started'}</b></div></div>`;
         const expanded = String(expandedTaskId) === String(item.id);
@@ -346,7 +430,7 @@
         const isTaskCreator = item.createdByName === currentUser.name;
         return `<div class="bs-card"><button class="bs-row" data-upkeep-toggle-task="${attr(String(item.id))}" aria-expanded="${expanded}" aria-controls="task-detail-${attr(String(item.id))}"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span></button>${expanded ? `<div id="task-detail-${attr(String(item.id))}">${taskDetails}<div class="bs-line"><span>Added by</span><b>${escapeHtml(item.createdByName || 'Member')}</b></div>${isTaskCreator ? `<div class="save-row"><button class="secondary" data-upkeep-edit-task="${attr(String(item.id))}" ${started ? 'disabled title="Locked after work starts"' : ''}>Edit</button><button class="secondary" data-upkeep-delete-task="${attr(String(item.id))}" ${started ? 'disabled title="Locked after work starts"' : ''}>Delete</button></div>` : ''}${editor}</div>` : ''}</div>`;
       }
-      return `<div class="bs-card"><div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span></div><button class="bs-done" data-upkeep-complete-task="${attr(String(item.id))}" ${due ? '' : 'disabled'}>Work Complete</button></div>`;
+      return `<div class="bs-card"><div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span></div><button class="bs-done" data-upkeep-complete-task="${attr(String(item.id))}" ${due && !item.handoverStatus ? '' : 'disabled'}>Work Complete</button>${due && !item.handoverStatus && item.seq.length > 1 ? `<button class="bs-done bs-alt" data-upkeep-task-handover="${attr(String(item.id))}">Work Handover</button>` : ''}</div>`;
     }).join('');
     const workspace = $('contentPage');
     $('homePage').style.display = 'none';
@@ -393,6 +477,29 @@
   const previousFeatureRenderer = renderFeaturePage;
   const originalOpenPage = openPage;
   const originalGoHome = goHome;
+  const previousHomeRenderer = renderHome;
+  renderHome = function (...args) {
+    const result = previousHomeRenderer.apply(this, args);
+    const home = $('homePage');
+    const headings = home.querySelectorAll('.home-section-title');
+    if (headings[0]) headings[0].textContent = 'Your Responsibilities';
+    if (headings[1]) headings[1].textContent = 'Work Handover';
+    const handoverGrid = home.querySelector('.home-secondary-grid');
+    const reportCard = handoverGrid?.querySelector('[data-home-page="report"]');
+    reportCard?.remove();
+    const delegation = handoverGrid?.querySelector('[data-home-page="delegation"] span:last-child');
+    const undertaking = handoverGrid?.querySelector('[data-home-page="undertaking"] span:last-child');
+    if (delegation) delegation.textContent = 'My Delegation';
+    if (undertaking) undertaking.textContent = 'My Undertaking';
+    if (handoverGrid && !home.querySelector('.home-enquiry-grid')) {
+      handoverGrid.insertAdjacentHTML('afterend', `<h2 class="home-section-title">Enquiry</h2><div class="home-secondary-grid home-enquiry-grid"><button class="secondary-action home-responsibility-card" data-home-page="report"><span class="quick-icon">📊</span><span>Report</span></button><button class="secondary-action home-responsibility-card" data-home-page="support"><span class="quick-icon">❓</span><span>Help and Support</span></button></div>`);
+      home.querySelectorAll('[data-home-page="report"], [data-home-page="support"]').forEach(button => {
+        button.addEventListener('click', () => openPage(button.dataset.homePage));
+      });
+    }
+    home.querySelectorAll('.quick-action, .secondary-action').forEach(card => card.classList.add('home-responsibility-card'));
+    return result;
+  };
   const pageBackStack = [];
   let activePageRoute = null;
 
@@ -418,6 +525,144 @@
     else originalGoHome();
   }
 
+  let reportTab = 'add';
+  let reportDraft = { targetPhone: '', subject: '', reason: '' };
+  let reportsOnMe = [];
+  let reportsLoaded = false;
+  let reportsRequest = null;
+  let rulesPageTab = 'add';
+  let rulesPageItems = [];
+  let rulesPageLoaded = false;
+  let rulesPageRequest = null;
+  async function loadRulesPageItems() {
+    if (rulesPageRequest) return rulesPageRequest;
+    rulesPageRequest = (async () => {
+      const response = await fetch(apiUrl('/api/rules'), { headers: { Authorization: `Bearer ${apiToken()}` } });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not load rules.');
+      rulesPageItems = result.rules || [];
+      rulesPageLoaded = true;
+    })().finally(() => { rulesPageRequest = null; });
+    return rulesPageRequest;
+  }
+  function renderRulesPage(tab = (currentUser.role === 'Admin' ? 'add' : 'view')) {
+    const isAdmin = currentUser.role === 'Admin';
+    rulesPageTab = isAdmin ? tab : 'view';
+    const list = rulesPageItems.map(rule => `<article class="bs-card"><div class="bs-more" style="border:0;padding:14px 16px;overflow-wrap:anywhere"><b>${escapeHtml(rule.title || 'Rule')}</b><p>${escapeHtml(rule.details || '')}</p></div></article>`).join('');
+    const body = rulesPageTab === 'add' && isAdmin
+      ? `<div class="field"><label for="ruleTitle">Rule title</label><input id="ruleTitle" maxlength="160"></div><div class="field"><label for="ruleDetails">Rule details</label><textarea id="ruleDetails" maxlength="5000"></textarea></div><button class="primary" id="submitRule">Add rule</button>`
+      : rulesPageLoaded ? list || '<div class="empty-note">No rules added yet.</div>' : '<div class="empty-note">Loading rules…</div>';
+    const tabs = isAdmin
+      ? `<div class="bs-tabs" style="grid-template-columns:1fr 1fr"><button type="button" data-rule-tab="add" class="${rulesPageTab === 'add' ? 'on' : ''}">Add Rule</button><button type="button" data-rule-tab="view" class="${rulesPageTab === 'view' ? 'on' : ''}">View Rules</button></div>`
+      : '<div class="bs-tabs" style="grid-template-columns:1fr"><button type="button" class="on">View Rules</button></div>';
+    pageShell('Rule Inform', '', `<div class="bs">${tabs}${body}</div>`);
+    $('contentPage').classList.add('bsw');
+    $('contentPage').querySelectorAll('[data-rule-tab]').forEach(button => button.addEventListener('click', () => renderRulesPage(button.dataset.ruleTab)));
+    $('submitRule')?.addEventListener('click', async buttonEvent => {
+      const button = buttonEvent.currentTarget;
+      const title = $('ruleTitle')?.value.trim() || '';
+      const details = $('ruleDetails')?.value.trim() || '';
+      if (!title) return toast('Enter the rule title.');
+      if (!details) return toast('Enter the rule details.');
+      button.disabled = true;
+      button.textContent = 'Adding…';
+      try {
+        const response = await fetch(apiUrl('/api/rules'), {
+          method: 'POST', headers: apiHeaders(), body: JSON.stringify({ title, details }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Could not add this rule.');
+        rulesPageLoaded = false;
+        await loadRulesPageItems();
+        renderRulesPage('view');
+        toast('Rule added.');
+      } catch (error) {
+        toast(error.message);
+        button.disabled = false;
+        button.textContent = 'Add rule';
+      }
+    });
+    if (rulesPageTab === 'view' && !rulesPageLoaded) {
+      loadRulesPageItems().then(() => {
+        if (rulesPageTab === 'view' && $('contentPage')?.querySelector('h1')?.textContent === 'Rule Inform') renderRulesPage('view');
+      }).catch(error => toast(error.message));
+    }
+  }
+  async function loadReportsOnMe() {
+    if (reportsRequest) return reportsRequest;
+    reportsRequest = (async () => {
+      const response = await fetch(apiUrl('/api/reports'), { headers: { Authorization: `Bearer ${apiToken()}` } });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not load reports.');
+      reportsOnMe = result.reportsOnMe || [];
+      reportsLoaded = true;
+    })().finally(() => { reportsRequest = null; });
+    return reportsRequest;
+  }
+  function renderReportPage(tab = 'add') {
+    reportTab = tab;
+    const members = communityMembers().filter(member => member.phone !== currentUser.phone);
+    const reportCards = reportsOnMe.map(report => {
+      const date = new Date(Number(report.createdAt)).toLocaleString('en-IN', {
+        day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+      });
+      return `<article class="bs-card"><div class="bs-more" style="border:0;padding:14px 16px;overflow-wrap:anywhere"><b>${escapeHtml(report.subject)}</b><p>${escapeHtml(report.reason)}</p><small>Reported by ${escapeHtml(report.reporterName)}<br>${date}</small></div></article>`;
+    }).join('');
+    const memberChips = members.map(member => `<button type="button" data-report-member="${attr(member.phone)}" class="${reportDraft.targetPhone === member.phone ? 'on' : ''}">${escapeHtml(member.name)}</button>`).join('');
+    const body = reportTab === 'mine'
+      ? reportsLoaded ? reportCards || '<div class="empty-note">No one has reported you.</div>' : '<div class="empty-note">Loading reports…</div>'
+      : `<label>Who do you want to report?</label><div class="bs-chips">${memberChips || '<small>No other members have joined yet.</small>'}</div><div class="field"><label for="reportSubject">Subject</label><input id="reportSubject" maxlength="160" value="${attr(reportDraft.subject)}"></div><div class="field"><label for="reportReason">Reason</label><textarea id="reportReason" maxlength="2000">${escapeHtml(reportDraft.reason)}</textarea></div><button class="primary" id="submitMemberReport" ${members.length ? '' : 'disabled'}>Submit report</button>`;
+    pageShell('Report', '', `<div class="bs"><div class="bs-tabs" style="grid-template-columns:1fr 1fr"><button type="button" data-report-tab="mine" class="${reportTab === 'mine' ? 'on' : ''}">Reports on me</button><button type="button" data-report-tab="add" class="${reportTab === 'add' ? 'on' : ''}">Report a member</button></div>${body}</div>`);
+    $('contentPage').classList.add('bsw');
+    $('contentPage').querySelectorAll('[data-report-tab]').forEach(button => button.addEventListener('click', () => {
+      renderReportPage(button.dataset.reportTab);
+    }));
+    $('contentPage').querySelectorAll('[data-report-member]').forEach(button => button.addEventListener('click', () => {
+      reportDraft.targetPhone = button.dataset.reportMember;
+      renderReportPage('add');
+    }));
+    const subjectInput = $('reportSubject');
+    const reasonInput = $('reportReason');
+    if (subjectInput) subjectInput.oninput = () => { reportDraft.subject = subjectInput.value; };
+    if (reasonInput) reasonInput.oninput = () => { reportDraft.reason = reasonInput.value; };
+    $('submitMemberReport')?.addEventListener('click', async buttonEvent => {
+      const button = buttonEvent.currentTarget;
+      const target = communityMembers().find(member => member.phone === reportDraft.targetPhone);
+      reportDraft.subject = subjectInput?.value.trim() || '';
+      reportDraft.reason = reasonInput?.value.trim() || '';
+      if (!target) return toast('Select a member.');
+      if (!reportDraft.subject) return toast('Enter the subject.');
+      if (!reportDraft.reason) return toast('Enter the reason.');
+      button.disabled = true;
+      button.textContent = 'Submitting…';
+      try {
+        const response = await fetch(apiUrl('/api/reports'), {
+          method: 'POST', headers: apiHeaders(),
+          body: JSON.stringify({ reportedMemberName: target.name, subject: reportDraft.subject, reason: reportDraft.reason }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Could not submit this report.');
+        reportDraft = { targetPhone: '', subject: '', reason: '' };
+        renderReportPage('add');
+        toast('Report submitted.');
+      } catch (error) {
+        toast(error.message);
+        button.disabled = false;
+        button.textContent = 'Submit report';
+      }
+    });
+    if (reportTab === 'mine' && !reportsLoaded) {
+      loadReportsOnMe().then(() => {
+        if (reportTab === 'mine' && $('contentPage')?.querySelector('h1')?.textContent === 'Report') renderReportPage('mine');
+      }).catch(error => {
+        reportsLoaded = true;
+        reportsOnMe = [];
+        toast(error.message);
+        if (reportTab === 'mine') renderReportPage('mine');
+      });
+    }
+  }
+
   openPage = function (page) {
     if (activePageRoute !== page) pageBackStack.push({ page: activePageRoute });
     activePageRoute = page;
@@ -440,10 +685,69 @@
       syncSharedManagement().catch(error => console.error('Could not refresh bills/tasks:', error));
       return;
     }
+    if (page === 'delegation' || page === 'undertaking') {
+      renderHandoverTasks(page);
+      syncSharedManagement().catch(error => console.error('Could not refresh task handovers:', error));
+      return;
+    }
+    if (page === 'report') {
+      reportsLoaded = false;
+      reportsOnMe = [];
+      reportDraft = { targetPhone: '', subject: '', reason: '' };
+      renderReportPage('add');
+      return;
+    }
+    if (page === 'rules') {
+      rulesPageLoaded = false;
+      rulesPageItems = [];
+      renderRulesPage();
+      return;
+    }
     return previousFeatureRenderer(page);
   };
 
   document.addEventListener('click', async event => {
+    const startHandover = event.target.closest('[data-upkeep-task-handover]');
+    const sendHandover = event.target.closest('[data-upkeep-delegate-done]');
+    const acceptHandover = event.target.closest('[data-upkeep-accept-task]');
+    if (startHandover || sendHandover || acceptHandover) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const button = startHandover || sendHandover || acceptHandover;
+      const taskId = startHandover?.dataset.upkeepTaskHandover || sendHandover?.dataset.upkeepDelegateDone || acceptHandover?.dataset.upkeepAcceptTask;
+      const action = startHandover ? 'handover' : sendHandover ? 'delegate' : 'accept';
+      const body = sendHandover
+        ? { memberName: [...document.querySelectorAll('[data-upkeep-delegate-member]')].find(select => select.dataset.upkeepDelegateMember === taskId)?.value }
+        : undefined;
+      const originalLabel = button.textContent;
+      button.disabled = true;
+      button.textContent = action === 'accept' ? 'Accepting…' : action === 'delegate' ? 'Sending…' : 'Preparing…';
+      try {
+        const response = await fetch(apiUrl(`/api/chores/${encodeURIComponent(taskId)}/${action}`), {
+          method: 'POST', headers: apiHeaders(), ...(body ? { body: JSON.stringify(body) } : {}),
+        });
+        const state = await response.json();
+        if (!response.ok) throw new Error(state.error || 'Could not update this task handover.');
+        applyTasksState(state);
+        if (action === 'accept') {
+          activePageRoute = 'mytasks';
+          renderSharedList('mytasks');
+          toast('Task accepted. It is now your turn.');
+        } else if (action === 'handover') {
+          activePageRoute = 'delegation';
+          renderHandoverTasks('delegation');
+          toast('Choose a member to receive this task.');
+        } else {
+          renderHandoverTasks('delegation');
+          toast('Task sent to their Undertaking.');
+        }
+      } catch (error) {
+        toast(error.message);
+        button.disabled = false;
+        button.textContent = originalLabel;
+      }
+      return;
+    }
     const editTask = event.target.closest('[data-upkeep-edit-task]');
     const deleteTask = event.target.closest('[data-upkeep-delete-task]');
     const saveTask = event.target.closest('[data-upkeep-save-task]');
@@ -766,6 +1070,9 @@
     syncSharedManagement().catch(error => console.error('Could not sync bills/tasks:', error));
     pollNotifications();
   }, 15000);
+  setInterval(syncVisibleTaskPage, 2500);
+  setInterval(refreshVisibleReportPage, 5000);
+  setInterval(refreshVisibleRulesPage, 5000);
 
   // Keep the first screen to PG/Mess selection and Login. Move the name field
   // under the token input and show it only when Create Token is selected.

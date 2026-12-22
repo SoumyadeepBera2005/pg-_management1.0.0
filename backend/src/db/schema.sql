@@ -87,10 +87,15 @@ CREATE TABLE IF NOT EXISTS chores (
   chore_type ENUM('ind', 'sh') NOT NULL DEFAULT 'ind',
   turn_member_name VARCHAR(120) NULL,
   next_member_name VARCHAR(120) NULL,
+  handover_status ENUM('draft', 'pending') NULL DEFAULT NULL,
+  handover_by_member_id BIGINT UNSIGNED NULL,
+  handover_to_member_id BIGINT UNSIGNED NULL,
   last_json JSON NULL,
   sort_order INT UNSIGNED NOT NULL DEFAULT 0,
   FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
-  FOREIGN KEY (created_by_member_id) REFERENCES members(id) ON DELETE SET NULL
+  FOREIGN KEY (created_by_member_id) REFERENCES members(id) ON DELETE SET NULL,
+  FOREIGN KEY (handover_by_member_id) REFERENCES members(id) ON DELETE SET NULL,
+  FOREIGN KEY (handover_to_member_id) REFERENCES members(id) ON DELETE SET NULL
 ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS chore_members (
@@ -142,6 +147,7 @@ CREATE TABLE IF NOT EXISTS bazaar_items (
 CREATE TABLE IF NOT EXISTS rules (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   room_id BIGINT UNSIGNED NOT NULL,
+  rule_title VARCHAR(160) NOT NULL DEFAULT '',
   rule_text TEXT NOT NULL,
   sort_order INT UNSIGNED NOT NULL DEFAULT 0,
   FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE
@@ -202,4 +208,18 @@ CREATE TABLE IF NOT EXISTS chat_typing (
   PRIMARY KEY (room_id, member_id),
   FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
   FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS member_reports (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  room_id BIGINT UNSIGNED NOT NULL,
+  reporter_member_id BIGINT UNSIGNED NOT NULL,
+  reported_member_id BIGINT UNSIGNED NOT NULL,
+  subject VARCHAR(160) NOT NULL,
+  reason TEXT NOT NULL,
+  created_at BIGINT UNSIGNED NOT NULL,
+  KEY ix_member_reports_subject (room_id, reported_member_id, id),
+  FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
+  FOREIGN KEY (reporter_member_id) REFERENCES members(id) ON DELETE CASCADE,
+  FOREIGN KEY (reported_member_id) REFERENCES members(id) ON DELETE CASCADE
 ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
