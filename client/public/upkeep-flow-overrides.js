@@ -1,0 +1,906 @@
+(() => {
+  const $ = id => document.getElementById(id);
+  const dbKey = 'upkeep_app_community_v3';
+  let memberRefreshTimer = null;
+  let editingBillId = null;
+  let syncedBillData = null;
+  let syncedTaskData = null;
+  let volatileDb = null;
+  const communityNameInput = $('communityName');
+  const nameField = communityNameInput.closest('.field');
+  nameField.id = 'communityNameField';
+  const typeLabel = $('communityLabel');
+  const readDb = () => {
+    if (volatileDb) return volatileDb;
+    try { return JSON.parse(localStorage.getItem(dbKey) || '{"communities":[]}'); }
+    catch { return { communities: [] }; }
+  };
+  const writeDb = db => {
+    volatileDb = db;
+    const compact = {
+      communities: (db.communities || []).map(community => ({
+        key: community.key,
+        type: community.type,
+        name: community.name,
+        token: community.token,
+        admin: community.admin ? { name: community.admin.name, phone: community.admin.phone } : null,
+        createdAt: community.createdAt,
+        location: community.location || '',
+        owner: {
+          name: community.owner?.name || '',
+          phone: community.owner?.phone || '',
+          whatsapp: community.owner?.whatsapp || '',
+          email: community.owner?.email || '',
+          address: community.owner?.address || '',
+        },
+        members: (community.members || []).map(member => {
+          const profile = member.profile || {};
+          return {
+            name: member.name,
+            phone: member.phone,
+            role: member.role,
+            joinedAt: member.joinedAt,
+            profile: {
+              contact: profile.contact || member.phone || '',
+              whatsapp: profile.whatsapp || '',
+              age: profile.age || '',
+              gender: profile.gender || '',
+              dob: profile.dob || '',
+              email: profile.email || '',
+              address: profile.address || '',
+            },
+          };
+        }),
+      })),
+    };
+    const value = JSON.stringify(compact);
+    try {
+      localStorage.setItem(dbKey, value);
+      return true;
+    } catch (error) {
+      if (error?.name !== 'QuotaExceededError' && error?.code !== 22) {
+        console.warn('Could not save local community cache:', error);
+        return false;
+      }
+      // Bill/task data is fetched from the server and is safe to rebuild.
+      for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+        const key = localStorage.key(index);
+        if (key?.startsWith('upkeep_bills_') || key?.startsWith('upkeep_tasks_')) localStorage.removeItem(key);
+      }
+      try {
+        localStorage.setItem(dbKey, value);
+        return true;
+      } catch (retryError) {
+        console.warn('Local storage is full; the current session will use memory cache:', retryError);
+        return false;
+      }
+    }
+  };
+  // Route the original design's profile and owner saves through the compact,
+  // quota-safe storage layer too.
+  dbRead = readDb;
+  dbWrite = writeDb;
+  const keyFor = (type, name) => `${type}::${name.trim().toLowerCase()}`;
+  const roomType = () => selectedType === 'MESS' ? 'Mess' : 'PG';
+  const apiToken = () => sessionStorage.getItem('upkeep_api_session_v1');
+  const apiHeaders = () => ({ Authorization: `Bearer ${apiToken()}`, 'Content-Type': 'application/json' });
+  const communityKey = () => keyFor(selectedType, currentCommunity);
+  const communityMembers = () => readDb().communities.find(item => item.key === communityKey())?.members || [];
+  const phoneForName = (name, members) => members.find(member => member.name === name)?.phone || '';
+
+  function applyBillsState(state) {
+    const members = communityMembers();
+    const namesByPhone = Object.fromEntries(members.map(member => [member.phone, member.name]));
+    const bills = (state.bills || []).map(bill => {
+      // Use the server's bill_shares list for both bill types. Individual bills
+      // also have one payment record per included member; don't infer membership.
+      const memberNames = bill.sh || [];
+      const memberPhones = memberNames.map(name => phoneForName(name, members)).filter(Boolean);
+      const currentName = bill.turn || (memberNames.length ? memberNames[0] : '');
+      const paid = {};
+      Object.entries(bill.paidShares || {}).forEach(([name, at]) => {
+        const phone = phoneForName(name, members);
+        if (phone) paid[phone] = at;
+      });
+      return {
+        id: String(bill.id), name: bill.t, total: Number(bill.a),
+        type: bill.type === 'sh' ? 'shared' : 'individual', members: memberPhones,
+        names: namesByPhone, turn: Math.max(0, memberNames.indexOf(currentName)),
+        paid, last: bill.last || null, by: 'Community', at: Number(bill.d || Date.now()), round: 0,
+      };
+    });
+    const history = (state.billPayments || []).map(item => ({
+      id: String(item.id), name: item.t, type: item.type, amount: Number(item.a),
+      who: item.by || 'Member', at: Number(item.ts || Date.now()),
+    }));
+    const storageKey = `upkeep_bills_${communityKey()}`;
+    const nextValue = JSON.stringify({ bills, history });
+    const previousValue = syncedBillData ? JSON.stringify(syncedBillData) : localStorage.getItem(storageKey);
+    const changed = previousValue !== nextValue;
+    syncedBillData = { bills, history };
+    if (changed) {
+      try { localStorage.setItem(storageKey, nextValue); } catch { /* synced memory state remains usable */ }
+    }
+    return changed;
+  }
+
+  function applyTasksState(state) {
+    const members = communityMembers();
+    const storageKey = `upkeep_tasks_${communityKey()}`;
+    let previousTasks = [];
+    try { previousTasks = (syncedTaskData || JSON.parse(localStorage.getItem(storageKey) || '{"tasks":[]}')).tasks || []; }
+    catch { previousTasks = []; }
+    const previousById = new Map(previousTasks.map(task => [String(task.id), task]));
+    const namesByPhone = Object.fromEntries(members.map(member => [member.phone, member.name]));
+    const tasks = (state.chores || []).map(task => {
+      const sequenceNames = task.sh?.length ? task.sh : [task.turn].filter(Boolean);
+      const sequence = sequenceNames.map(name => phoneForName(name, members)).filter(Boolean);
+      const current = task.turn || sequenceNames[0];
+      return {
+        id: String(task.id), name: task.n, seq: sequence, names: namesByPhone,
+        type: task.type,
+        done: Object.fromEntries(Object.entries(task.done || {}).map(([name, at]) => [phoneForName(name, members), at]).filter(([phone]) => phone)),
+        turn: Math.max(0, sequenceNames.indexOf(current)), to: null,
+        by: 'Community', at: previousById.get(String(task.id))?.at || Date.now(),
+      };
+    });
+    const history = (state.choreHistory || []).map(item => ({
+      name: item.c, who: item.who?.join(', ') || 'Member', for: '', at: Number(item.t || Date.now()),
+    }));
+    const nextValue = JSON.stringify({ tasks, history });
+    const previousValue = syncedTaskData ? JSON.stringify(syncedTaskData) : localStorage.getItem(storageKey);
+    const changed = previousValue !== nextValue;
+    syncedTaskData = { tasks, history };
+    if (changed) {
+      try { localStorage.setItem(storageKey, nextValue); } catch { /* synced memory state remains usable */ }
+    }
+    return changed;
+  }
+
+  async function syncSharedManagement() {
+    if (!apiToken() || !currentUser || !currentCommunity) return;
+    const headers = { Authorization: `Bearer ${apiToken()}` };
+    const [billResponse, taskResponse] = await Promise.all([
+      fetch('/api/bills', { headers }), fetch('/api/chores', { headers }),
+    ]);
+    if (!billResponse.ok || !taskResponse.ok) return;
+    const [billState, taskState] = await Promise.all([billResponse.json(), taskResponse.json()]);
+    const billsChanged = applyBillsState(billState);
+    const tasksChanged = applyTasksState(taskState);
+    const heading = $('contentPage')?.querySelector('h1')?.textContent;
+    if (billsChanged && heading === 'Your Bills') renderFeaturePage('bills');
+    if (billsChanged && heading === 'Bills History') renderSharedList('bills', 'history');
+    if (tasksChanged && heading === 'Your Task') renderFeaturePage('mytasks');
+    if (billsChanged && heading === 'Bill Sharing' && $('contentPage')?.querySelector('[data-tab="all"].on')) {
+      $('contentPage').querySelector('[data-tab="all"]')?.click();
+    }
+    if (tasksChanged && heading === 'Task Manage' && $('contentPage')?.querySelector('[data-tab="all"].on')) {
+      $('contentPage').querySelector('[data-tab="all"]')?.click();
+    }
+  }
+
+  async function resolveRemoteBillId(localId) {
+    const storageKey = `upkeep_bills_${communityKey()}`;
+    let localBill = syncedBillData?.bills?.find(bill => String(bill.id) === String(localId)) || null;
+    try {
+      localBill ||= (JSON.parse(localStorage.getItem(storageKey) || '{}').bills || [])
+        .find(bill => String(bill.id) === String(localId));
+    } catch { /* browser storage may be full or contain older data */ }
+    const response = await fetch('/api/bills', { headers: { Authorization: `Bearer ${apiToken()}` } });
+    const state = await response.json();
+    if (!response.ok) throw new Error(state.error || 'Could not load bills from the server.');
+    const remoteBills = state.bills || [];
+    let remote = remoteBills.find(bill => String(bill.id) === String(localId));
+    if (!remote && localBill) {
+      const candidates = remoteBills.filter(bill =>
+        String(bill.t).trim().toLowerCase() === String(localBill.name).trim().toLowerCase() &&
+        Math.abs(Number(bill.a) - Number(localBill.total)) < 0.005 &&
+        (bill.type === 'sh' ? 'shared' : 'individual') === localBill.type
+      );
+      if (candidates.length === 1) remote = candidates[0];
+      else if (candidates.length > 1) {
+        remote = candidates.slice().sort((a, b) =>
+          Math.abs(Number(a.d) - Number(localBill.at)) - Math.abs(Number(b.d) - Number(localBill.at))
+        )[0];
+      }
+    }
+    applyBillsState(state);
+    if (!remote) throw new Error('This bill is no longer on the server. The bill list has been refreshed.');
+    return String(remote.id);
+  }
+
+  let billHistoryReturnView = 'mine';
+  let billAddReturnView = null;
+  function renderSharedList(page, view = 'mine') {
+    const isBills = page === 'bills';
+    const allBillsView = isBills && view === 'all';
+    const historyView = isBills && view === 'history';
+    const storageKey = isBills ? `upkeep_bills_${communityKey()}` : `upkeep_tasks_${communityKey()}`;
+    let data = isBills ? syncedBillData : syncedTaskData;
+    if (!data) {
+      try { data = JSON.parse(localStorage.getItem(storageKey) || '{}'); } catch { data = {}; }
+    }
+    const entries = isBills
+      ? historyView ? (data.history || []).slice().sort((a, b) => a.at - b.at)
+        : allBillsView ? (data.bills || [])
+          : (data.bills || []).filter(bill => (bill.members || []).includes(currentUser.phone) &&
+            (bill.type === 'individual'
+              ? bill.members[bill.turn] === currentUser.phone
+              : !bill.paid?.[currentUser.phone]))
+      : data.tasks || [];
+    const list = entries.slice().reverse().map(item => {
+      if (isBills) {
+        if (historyView) {
+          const time = new Date(item.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+          return `<div class="bs-card"><div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>${item.type === 'ind' ? 'Individual bill' : 'Shared bill'} \u00b7 Paid by ${escapeHtml(item.who)}<br>${time}</small></span><span class="bs-amt">\u20b9${Number(item.amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div></div>`;
+        }
+        const billMembers = item.members || [];
+        const paidMembers = billMembers.filter(phone => item.paid?.[phone]);
+        const unpaidMembers = billMembers.filter(phone => !item.paid?.[phone]);
+        const currentPhone = billMembers[item.turn] || billMembers[0];
+        const nextPhone = billMembers.length ? billMembers[(item.turn + 1) % billMembers.length] : '';
+        const due = item.type === 'individual' ? currentPhone === currentUser.phone
+          : billMembers.includes(currentUser.phone) && !item.paid?.[currentUser.phone];
+        const complete = unpaidMembers.length === 0;
+        const amount = item.type === 'shared' ? Number(item.total) / Math.max(1, billMembers.length) : Number(item.total);
+        const names = phones => phones.filter(Boolean).map(phone => escapeHtml(item.names?.[phone] || 'Member')).join(', ') || 'None';
+        const locked = paidMembers.length > 0 || Boolean(item.last?.t);
+        const editing = String(editingBillId) === String(item.id);
+        const individualDetails = `<div class="bs-line"><span>Current turn</span><span>${names([currentPhone])}</span></div><div class="bs-line"><span>Next turn</span><span>${names([nextPhone])}</span></div><div class="bs-line"><span>Payment sequence</span><span>${names(billMembers)}</span></div>${item.last?.t ? `<div class="bs-line"><span>Last paid</span><span>${escapeHtml(item.last.by)} \u00b7 ${new Date(item.last.t).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span></div>` : ''}`;
+        const sharedDetails = `<div class="bs-line"><span>Paid by</span><span>${names(paidMembers)}</span></div><div class="bs-line"><span>Not paid</span><span>${names(unpaidMembers)}</span></div>`;
+        const status = item.type === 'individual'
+          ? due ? 'Individual \u00b7 your turn to pay' : `Individual \u00b7 current turn: ${item.names?.[currentPhone] || 'Member'}`
+          : `Shared \u00b7 ${complete ? 'Completed' : item.paid?.[currentUser.phone] ? 'You paid' : due ? 'Payment due' : 'Waiting for your payment'}`;
+        const canRebill = currentUser.role === 'Admin' && allBillsView && item.type === 'shared' && complete;
+        return `<div class="bs-card"><div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span><span class="bs-amt">\u20b9${amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div><div class="bs-more">${item.type === 'individual' ? individualDetails : sharedDetails}</div>${due && !allBillsView ? `<button class="bs-done" data-upkeep-pay-bill="${attr(String(item.id))}">Payment Done</button>` : ''}${canRebill ? `<button class="bs-done bs-alt" data-upkeep-rebill-bill="${attr(String(item.id))}">Rebill</button>` : ''}${currentUser.role === 'Admin' && allBillsView ? `<div class="save-row"><button class="secondary" data-upkeep-edit-bill="${attr(String(item.id))}" ${locked ? 'disabled title="Locked after first payment"' : ''}>Edit</button><button class="secondary" data-upkeep-delete-bill="${attr(String(item.id))}" ${locked ? 'disabled title="Locked after first payment"' : ''}>Delete</button></div>` : ''}${editing ? `<div class="card"><div class="field"><label>Bill name</label><input id="editBillName" maxlength="160" value="${attr(item.name)}"></div><div class="field"><label>Total amount</label><input id="editBillAmount" type="number" min="0.01" step="0.01" value="${Number(item.total)}"></div><div class="field"><label>Bill type</label><select id="editBillType"><option value="sh" ${item.type === 'shared' ? 'selected' : ''}>Shared</option><option value="ind" ${item.type === 'individual' ? 'selected' : ''}>Individual</option></select></div><div class="save-row"><button class="secondary" data-upkeep-cancel-edit>Cancel</button><button class="save-btn" data-upkeep-save-edit="${attr(String(item.id))}">Save</button></div></div>` : ''}</div>`;
+      }
+      const currentPhone = item.seq[item.turn] || item.seq[0];
+      const nextPhone = item.seq.length ? item.seq[(item.turn + 1) % item.seq.length] : '';
+      const currentName = item.names?.[currentPhone] || '\u2014';
+      const nextName = item.names?.[nextPhone] || currentName;
+      const due = currentPhone === currentUser.phone;
+      const status = due
+        ? `Current turn: You \u00b7 Next turn: ${escapeHtml(nextName)}`
+        : `Current turn: ${escapeHtml(currentName)} \u00b7 Next turn: ${escapeHtml(nextName)}`;
+      return `<div class="bs-card"><div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span></div><button class="bs-done" data-upkeep-complete-task="${attr(String(item.id))}" ${due ? '' : 'disabled'}>Work Complete</button></div>`;
+    }).join('');
+    const workspace = $('contentPage');
+    $('homePage').style.display = 'none';
+    workspace.style.display = 'block';
+    workspace.classList.add('bsw');
+    $('bottomBar').classList.add('visible');
+    const title = historyView ? 'Bills History' : allBillsView ? 'Bill Sharing' : isBills ? 'Your Bills' : 'Your Task';
+    const tabs = currentUser.role === 'Admin' && isBills && (allBillsView || historyView)
+      ? `<div class="bs-tabs"><button data-tab="all" class="${allBillsView ? 'on' : ''}">All Bills</button><button data-tab="history" class="${historyView ? 'on' : ''}">Bills History</button></div>` : '';
+    const empty = historyView ? 'Paid bill history will appear here with dates.'
+      : isBills ? allBillsView ? 'No bills have been added yet.' : 'No bills in this PG / Mess yet.'
+        : 'No tasks in this PG / Mess yet.';
+    workspace.innerHTML = `<div class="bs"><div class="bs-bar"><button class="bs-back" id="sharedListBack">\u2190</button><h1>${title}</h1>${isBills && currentUser.role === 'Admin' && !historyView ? '<button class="secondary" data-upkeep-add-bill>Add Bill</button>' : ''}${isBills && !historyView && !allBillsView ? '<button class="secondary" data-upkeep-bill-history>History</button>' : ''}</div>${tabs}${list || `<div class="empty-note">${empty}</div>`}</div>`;
+    $('sharedListBack').onclick = () => historyView ? renderSharedList('bills', billHistoryReturnView) : goHome();
+    workspace.querySelectorAll('[data-tab]').forEach(button => button.addEventListener('click', () => {
+      billHistoryReturnView = 'all';
+      renderSharedList('bills', button.dataset.tab);
+    }));
+    workspace.querySelector('[data-upkeep-bill-history]')?.addEventListener('click', () => {
+      billHistoryReturnView = allBillsView ? 'all' : 'mine';
+      renderSharedList('bills', 'history');
+    });
+  }
+
+  const previousFeatureRenderer = renderFeaturePage;
+  const originalOpenPage = openPage;
+  const originalGoHome = goHome;
+  const pageBackStack = [];
+  let activePageRoute = null;
+
+  function goToPreviousPage() {
+    const previous = pageBackStack.pop();
+    activePageRoute = previous?.page || null;
+    if (activePageRoute) renderFeaturePage(activePageRoute);
+    else originalGoHome();
+  }
+
+  openPage = function (page) {
+    if (activePageRoute !== page) pageBackStack.push({ page: activePageRoute });
+    activePageRoute = page;
+    return originalOpenPage(page);
+  };
+  goHome = goToPreviousPage;
+
+  renderFeaturePage = function (page) {
+    if (page === 'bill' && currentUser?.role !== 'Admin') {
+      renderSharedList('bills');
+      syncSharedManagement().catch(error => console.error('Could not refresh bills:', error));
+      return;
+    }
+    if (page === 'bills' || page === 'mytasks') {
+      renderSharedList(page);
+      syncSharedManagement().catch(error => console.error('Could not refresh bills/tasks:', error));
+      return;
+    }
+    return previousFeatureRenderer(page);
+  };
+
+  document.addEventListener('click', async event => {
+    const addBill = event.target.closest('[data-upkeep-add-bill]');
+    if (addBill) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      billAddReturnView = $('contentPage')?.querySelector('h1')?.textContent === 'Bill Sharing' ? 'all' : 'mine';
+      if (activePageRoute !== 'bill') pageBackStack.push({ page: activePageRoute });
+      activePageRoute = 'bill';
+      editingBillId = null;
+      previousFeatureRenderer('bill');
+      return;
+    }
+    const billsManagementTab = event.target.closest('#contentPage [data-tab="all"], #contentPage [data-tab="history"]');
+    if (billsManagementTab && currentUser?.role === 'Admin' && ['Bill Sharing', 'Bills History'].includes($('contentPage')?.querySelector('h1')?.textContent)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      billHistoryReturnView = 'all';
+      renderSharedList('bills', billsManagementTab.dataset.tab);
+      return;
+    }
+    const rebillBill = event.target.closest('[data-upkeep-rebill-bill]');
+    if (rebillBill) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      rebillBill.disabled = true;
+      rebillBill.textContent = 'Starting…';
+      try {
+        const billId = await resolveRemoteBillId(rebillBill.dataset.upkeepRebillBill);
+        const response = await fetch(`/api/bills/${encodeURIComponent(billId)}/next-cycle`, {
+          method: 'POST', headers: apiHeaders(),
+        });
+        const state = await response.json();
+        if (!response.ok) throw new Error(state.error || 'Could not rebill this bill.');
+        applyBillsState(state);
+        renderSharedList('bills', 'all');
+        toast('Shared bill sent to everyone again');
+      } catch (error) {
+        toast(error.message);
+        rebillBill.disabled = false;
+        rebillBill.textContent = 'Rebill';
+      }
+      return;
+    }
+    const editBill = event.target.closest('[data-upkeep-edit-bill]');
+    const deleteBill = event.target.closest('[data-upkeep-delete-bill]');
+    const saveBill = event.target.closest('[data-upkeep-save-edit]');
+    const cancelBillEdit = event.target.closest('[data-upkeep-cancel-edit]');
+    if (editBill || deleteBill || saveBill || cancelBillEdit) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (cancelBillEdit) {
+        editingBillId = null;
+        renderSharedList('bills');
+        return;
+      }
+      if (editBill) {
+        editingBillId = editBill.dataset.upkeepEditBill;
+        renderSharedList('bills');
+        return;
+      }
+      const localBillId = deleteBill?.dataset.upkeepDeleteBill || saveBill?.dataset.upkeepSaveEdit;
+      try {
+        const billId = await resolveRemoteBillId(localBillId);
+        let response;
+        if (deleteBill) {
+          response = await fetch(`/api/bills/${encodeURIComponent(billId)}`, { method: 'DELETE', headers: apiHeaders() });
+        } else {
+          const title = $('editBillName').value.trim();
+          const amount = Number($('editBillAmount').value);
+          if (!title || !(amount > 0)) throw new Error('Enter a bill name and positive amount.');
+          response = await fetch(`/api/bills/${encodeURIComponent(billId)}`, {
+            method: 'PATCH', headers: apiHeaders(),
+            body: JSON.stringify({ title, amount, type: $('editBillType').value }),
+          });
+        }
+        const state = await response.json();
+        if (!response.ok) throw new Error(state.error || 'Could not update this bill.');
+        editingBillId = null;
+        applyBillsState(state);
+        renderSharedList('bills');
+      } catch (error) {
+        toast(error.message);
+        if (error.message.includes('no longer on the server')) {
+          editingBillId = null;
+          renderSharedList('bills');
+        }
+      }
+      return;
+    }
+    const payBill = event.target.closest('[data-upkeep-pay-bill]');
+    const completeTask = event.target.closest('[data-upkeep-complete-task]');
+    if (payBill || completeTask) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const button = payBill || completeTask;
+      const originalLabel = button.textContent;
+      const endpoint = payBill
+        ? `/api/bills/${encodeURIComponent(button.dataset.upkeepPayBill)}/pay`
+        : `/api/chores/${encodeURIComponent(button.dataset.upkeepCompleteTask)}/complete`;
+      button.disabled = true;
+      button.textContent = 'Saving…';
+      try {
+        const response = await fetch(endpoint, { method: 'POST', headers: apiHeaders() });
+        const state = await response.json();
+        if (!response.ok) throw new Error(state.error || 'Could not save this update.');
+        if (payBill) {
+          applyBillsState(state);
+          renderSharedList('bills');
+        } else {
+          applyTasksState(state);
+          renderSharedList('mytasks');
+        }
+      } catch (error) {
+        toast(error.message);
+        button.disabled = false;
+        button.textContent = originalLabel;
+      }
+      return;
+    }
+    const submitBill = event.target.closest('#bsSubmit');
+    const submitTask = event.target.closest('#tkSubmit');
+    if (!submitBill && !submitTask) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const isBill = Boolean(submitBill);
+    const billType = isBill && document.querySelector('#contentPage [data-type].active')?.dataset.type === 'shared' ? 'sh' : 'ind';
+    const returnBillView = isBill ? (billAddReturnView || (activePageRoute === 'bill' ? 'all' : 'mine')) : 'mine';
+    const name = $(isBill ? 'bsName' : 'tkName')?.value.trim();
+    if (!name) return toast(isBill ? 'Enter the bill name' : 'Enter the task name');
+    const members = communityMembers();
+    let selectedButtons = [...document.querySelectorAll('#contentPage [data-m].on')];
+    if (!isBill || billType === 'ind') selectedButtons = selectedButtons.slice().sort((a, b) => {
+      const order = button => Number(button.textContent.trim().match(/^(\d+)\./)?.[1] || Number.MAX_SAFE_INTEGER);
+      return order(a) - order(b);
+    });
+    const selectedPhones = selectedButtons.map(button => button.dataset.m);
+    const selectedNames = selectedPhones.map(phone => members.find(member => member.phone === phone)?.name).filter(Boolean);
+    if (!selectedNames.length && (!isBill || billType === 'ind')) return toast('Select at least one member');
+
+    const submit = isBill ? submitBill : submitTask;
+    const originalSubmitLabel = submit.textContent;
+    submit.disabled = true;
+    submit.textContent = 'Saving…';
+    try {
+      const body = isBill
+        ? {
+            title: name,
+            amount: Number($('bsTotal')?.value),
+            type: billType,
+            sh: selectedNames,
+            seq: selectedNames,
+            turn: selectedNames[0],
+          }
+        : { name, type: 'ind', turn: selectedNames[0], seq: selectedNames };
+      if (isBill && !(body.amount > 0)) throw new Error('Enter the total amount');
+      const response = await fetch(isBill ? '/api/bills' : '/api/chores', {
+        method: 'POST', headers: apiHeaders(), body: JSON.stringify(body),
+      });
+      const state = await response.json();
+      if (!response.ok) throw new Error(state.error || 'Could not save this item.');
+      if (isBill) {
+        if (returnBillView === 'all') {
+          activePageRoute = 'bill';
+        } else {
+          if (pageBackStack[pageBackStack.length - 1]?.page === 'bills') pageBackStack.pop();
+          activePageRoute = 'bills';
+        }
+        applyBillsState(state);
+        renderSharedList('bills', returnBillView);
+        billAddReturnView = null;
+      } else {
+        applyTasksState(state);
+        renderSharedList('mytasks');
+      }
+      toast(isBill ? 'Bill added for the community' : 'Task added for the community');
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      submit.disabled = false;
+      submit.textContent = originalSubmitLabel;
+    }
+  }, true);
+
+  let lastNotificationMessages = null;
+  async function pollNotifications() {
+    const token = apiToken();
+    if (!token || !currentUser) return;
+    try {
+      const response = await fetch('/api/notifications', { headers: { Authorization: `Bearer ${token}` } });
+      const result = await response.json();
+      if (!response.ok) return;
+      const messages = result.notifications || [];
+      if (lastNotificationMessages) {
+        const previous = new Set(lastNotificationMessages);
+        messages.filter(message => !previous.has(message)).forEach(message => {
+          notify('Community update', message);
+        });
+      }
+      lastNotificationMessages = messages;
+    } catch (error) {
+      console.error('Could not refresh community notifications:', error);
+    }
+  }
+
+  async function enablePhoneNotifications(button, permissionPromise = null) {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+      button.textContent = 'Phone notifications unavailable';
+      return;
+    }
+    try {
+      const permission = permissionPromise ? await permissionPromise : await Notification.requestPermission();
+      if (permission !== 'granted') {
+        if (button) button.textContent = 'Phone notifications not enabled';
+        return;
+      }
+      const keyResponse = await fetch('/api/push/vapid-public-key');
+      const keyResult = await keyResponse.json();
+      if (!keyResponse.ok || !keyResult.publicKey) throw new Error('Push notifications are not configured on the server.');
+      const registration = await navigator.serviceWorker.register('/sw-push.js');
+      const encodedKey = keyResult.publicKey.replace(/-/g, '+').replace(/_/g, '/');
+      const applicationServerKey = Uint8Array.from(atob(encodedKey.padEnd(Math.ceil(encodedKey.length / 4) * 4, '=')), char => char.charCodeAt(0));
+      const subscription = await registration.pushManager.getSubscription() || await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
+      const response = await fetch('/api/push/subscribe', {
+        method: 'POST', headers: apiHeaders(), body: JSON.stringify(subscription),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not enable phone alerts.');
+      if (button) button.textContent = 'Phone notifications enabled';
+    } catch (error) {
+      if (button) button.textContent = error.message;
+      else console.error('Could not enable phone notifications:', error);
+    }
+  }
+
+  const notificationSubhead = document.querySelector('#notificationOverlay .notification-subhead');
+  if (notificationSubhead) {
+    const pushButton = document.createElement('button');
+    pushButton.type = 'button';
+    pushButton.textContent = 'Enable phone notifications';
+    pushButton.addEventListener('click', () => enablePhoneNotifications(pushButton));
+    notificationSubhead.append(pushButton);
+  }
+  let pendingNotificationPermission = null;
+  setInterval(() => {
+    syncSharedManagement().catch(error => console.error('Could not sync bills/tasks:', error));
+    pollNotifications();
+  }, 15000);
+
+  // Keep the first screen to PG/Mess selection and Login. Move the name field
+  // under the token input and show it only when Create Token is selected.
+  const tokenLine = $('token').closest('.token-line');
+  tokenLine.parentElement.insertBefore(nameField, tokenLine.nextElementSibling);
+  nameField.style.display = 'none';
+
+  const startButton = $('startLogin').cloneNode(true);
+  $('startLogin').replaceWith(startButton);
+  startButton.addEventListener('click', () => {
+    if ('Notification' in window && Notification.permission === 'default') {
+      pendingNotificationPermission = Notification.requestPermission();
+    }
+    currentCommunity = '';
+    $('loginForm').reset();
+    nameField.style.display = 'none';
+    $('generatedArea').style.display = 'none';
+    $('loginStatus').className = 'status';
+    $('communityHeading').textContent = roomType();
+    const button = $('createToken');
+    button.disabled = false;
+    button.textContent = 'Create Token';
+    showScreen('loginScreen');
+  });
+
+  const createButton = $('createToken').cloneNode(true);
+  $('createToken').replaceWith(createButton);
+  createButton.addEventListener('click', async () => {
+    if (nameField.style.display === 'none') {
+      $('tokenError').classList.remove('show');
+      $('token').classList.remove('invalid');
+      typeLabel.textContent = `ENTER NAME OF ${selectedType === 'MESS' ? 'MESS' : 'PG'}`;
+      $('communityError').classList.remove('show');
+      communityNameInput.classList.remove('invalid');
+      nameField.style.display = 'block';
+      $('communityName').focus();
+      return;
+    }
+    const name = $('communityName').value.trim();
+    if (!name) {
+      $('communityError').classList.add('show');
+      $('communityName').classList.add('invalid');
+      $('communityName').focus();
+      return;
+    }
+    createButton.disabled = true;
+    try {
+      const response = await fetch('/api/auth/rooms', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomType: roomType(), name }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.token) throw new Error(result.error || 'Could not create a shared token.');
+      const db = readDb();
+      const key = keyFor(selectedType, name);
+      let community = db.communities.find(item => item.key === key);
+      if (!community) {
+        community = { key, type: selectedType, name, token: null, admin: null, members: [], owner: {}, createdAt: Date.now() };
+        db.communities.push(community);
+      }
+      // Replace any earlier browser-only token with the database-backed token.
+      community.token = result.token;
+      writeDb(db);
+      currentCommunity = name;
+      $('communityHeading').textContent = `${roomType()} · ${name}`;
+      $('generatedToken').value = result.token;
+      $('token').value = result.token;
+      $('generatedArea').style.display = 'block';
+      $('tokenError').classList.remove('show');
+      $('token').classList.remove('invalid');
+      $('loginStatus').className = 'status';
+      createButton.textContent = 'Token Created';
+    } catch (error) {
+      $('loginStatus').textContent = error.message;
+      $('loginStatus').className = 'status show';
+      createButton.disabled = false;
+    }
+  });
+
+  $('loginForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const name = $('memberName').value.trim();
+    const phone = $('phone').value.trim();
+    const token = $('token').value.trim().toUpperCase();
+    const badName = !name;
+    const badPhone = !/^\d{10}$/.test(phone);
+    const badToken = !token;
+    $('nameError').classList.toggle('show', badName);
+    $('phoneError').classList.toggle('show', badPhone);
+    $('tokenError').classList.toggle('show', badToken);
+    $('memberName').classList.toggle('invalid', badName);
+    $('phone').classList.toggle('invalid', badPhone);
+    $('token').classList.toggle('invalid', badToken);
+    $('loginStatus').className = 'status';
+    if (badName || badPhone || badToken) return;
+
+    // Notification permission must be requested from a user action. Start it
+    // directly from the Login tap, then save the push subscription after auth.
+    const permissionPromise = pendingNotificationPermission || ('Notification' in window && Notification.permission === 'default'
+      ? Notification.requestPermission()
+      : Promise.resolve('Notification' in window ? Notification.permission : 'unsupported'));
+    pendingNotificationPermission = null;
+
+    const loginButton = $('loginForm').querySelector('button[type="submit"]');
+    loginButton.disabled = true;
+    try {
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomType: roomType(), memberName: name, contact: phone, token, isCreator: false }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not log in. Check the PG/Mess choice and shared token.');
+      const room = result.state.room;
+      const db = readDb();
+      const key = keyFor(selectedType, room.name);
+      let community = db.communities.find(item => item.key === key);
+      if (!community) {
+        community = { key, type: selectedType, name: room.name, token: room.token, admin: null, members: [], owner: {}, createdAt: Date.now() };
+        db.communities.push(community);
+      }
+      community.token = room.token;
+      community.location = room.address || '';
+      community.admin = {
+        name: room.admin || name,
+        phone: result.state.members.find(member => member.name === room.admin)?.contact || phone,
+      };
+      community.members = result.state.members.map(member => ({
+        name: member.name,
+        phone: member.contact || '',
+        role: member.name === room.admin ? 'Admin' : 'Member',
+        profile: { contact: member.contact || '', whatsapp: member.wa || '', email: member.email || '', address: member.address || '' },
+      }));
+      writeDb(db);
+      selectedType = room.type === 'Mess' ? 'MESS' : 'PG';
+      currentCommunity = room.name;
+      const currentMember = community.members.find(member => member.phone === phone);
+      currentUser = { name, phone, role: currentMember?.role || 'Member' };
+      sessionStorage.setItem('upkeep_api_session_v1', result.sessionToken);
+      sessionStorage.setItem('upkeep_session_resume_v1', JSON.stringify({ type: selectedType, community: currentCommunity, phone, name, role: currentUser.role, page: 'home' }));
+      enterApp();
+      permissionPromise.then(permission => {
+        if (permission === 'granted') enablePhoneNotifications(pushButton).catch(() => {});
+      });
+    } catch (error) {
+      const tokenProblem = /token|pg\/mess selection/i.test(error.message);
+      $('tokenError').classList.toggle('show', tokenProblem);
+      $('token').classList.toggle('invalid', tokenProblem);
+      $('loginStatus').textContent = error.message;
+      $('loginStatus').className = 'status show';
+    } finally {
+      loginButton.disabled = false;
+    }
+  }, true);
+
+  $('logoutButton').addEventListener('click', () => {
+    const saved = JSON.parse(sessionStorage.getItem('upkeep_session_resume_v1') || 'null');
+    const apiToken = sessionStorage.getItem('upkeep_api_session_v1');
+    if (apiToken) {
+      fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiToken}` },
+      }).catch(error => console.error('Could not leave community:', error));
+    }
+    if (saved?.phone && saved?.community) {
+      const type = saved.type === 'MESS' ? 'MESS' : 'PG';
+      const db = readDb();
+      const index = db.communities.findIndex(item => item.key === keyFor(type, saved.community));
+      if (index >= 0) {
+        const community = db.communities[index];
+        community.members = (community.members || []).filter(member => member.phone !== saved.phone);
+        if (!community.members.length) {
+          db.communities.splice(index, 1);
+        } else if (community.admin?.phone === saved.phone) {
+          const nextAdmin = community.members[0];
+          community.admin = { name: nextAdmin.name, phone: nextAdmin.phone };
+          nextAdmin.role = 'Admin';
+        }
+        writeDb(db);
+      }
+    }
+    sessionStorage.removeItem('upkeep_session_resume_v1');
+    sessionStorage.removeItem('upkeep_api_session_v1');
+  });
+
+  renderMembers = function () {
+    const db = readDb();
+    const key = keyFor(selectedType, currentCommunity);
+    const community = db.communities.find(item => item.key === key);
+    let members = community?.members || [];
+    pageShell('PG/Mess Members', `All registered members of ${escapeHtml(currentCommunity)}.`, `
+      <div class="card"><div class="card-title">Number of Members</div><div class="member-count" id="liveMemberCount">${members.length}</div><div class="page-sub" style="margin:4px 0 0">Registered accounts in this PG / Mess</div></div>
+      <div class="card"><div class="card-title">Member Details</div><div class="member-list" id="liveMemberList">${members.length ? members.map(member => `<div class="member"><div class="member-avatar">${escapeHtml((member.name || 'U').charAt(0).toUpperCase())}</div><div class="member-info"><div class="member-name">${escapeHtml(member.name)}</div><div class="member-meta">${escapeHtml(member.phone || '')}</div></div><span class="member-role">${member.role === 'Admin' ? 'ADMIN' : 'MEMBER'}</span></div>`).join('') : '<div class="empty-note">No members have joined yet.</div>'}</div></div>`);
+
+    const apiToken = sessionStorage.getItem('upkeep_api_session_v1');
+    if (!apiToken) return;
+    fetch('/api/members', { headers: { Authorization: `Bearer ${apiToken}` } })
+      .then(async response => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Could not refresh members.');
+        members = result.map(member => ({
+          name: member.name,
+          phone: member.contact || '',
+          role: member.name === community?.admin?.name ? 'Admin' : 'Member',
+          profile: { contact: member.contact || '', whatsapp: member.wa || '', email: member.email || '', address: member.address || '' },
+        }));
+        if (community) {
+          community.members = members;
+          writeDb(db);
+        }
+        const list = $('liveMemberList');
+        const count = $('liveMemberCount');
+        if (!list || !count) return;
+        count.textContent = String(members.length);
+        list.innerHTML = members.length ? members.map(member => `<div class="member"><div class="member-avatar">${escapeHtml((member.name || 'U').charAt(0).toUpperCase())}</div><div class="member-info"><div class="member-name">${escapeHtml(member.name)}</div><div class="member-meta">${escapeHtml(member.phone || '')}</div></div><span class="member-role">${member.role === 'Admin' ? 'ADMIN' : 'MEMBER'}</span></div>`).join('') : '<div class="empty-note">No members have joined yet.</div>';
+      })
+      .catch(error => console.error('Could not refresh members:', error));
+
+    if (memberRefreshTimer) clearInterval(memberRefreshTimer);
+    memberRefreshTimer = setInterval(async () => {
+      const list = $('liveMemberList');
+      if (!list) {
+        clearInterval(memberRefreshTimer);
+        memberRefreshTimer = null;
+        return;
+      }
+      try {
+        const response = await fetch('/api/members', { headers: { Authorization: `Bearer ${apiToken}` } });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Could not refresh members.');
+        members = result.map(member => ({
+          name: member.name,
+          phone: member.contact || '',
+          role: member.name === community?.admin?.name ? 'Admin' : 'Member',
+          profile: { contact: member.contact || '', whatsapp: member.wa || '', email: member.email || '', address: member.address || '' },
+        }));
+        if (community) {
+          community.members = members;
+          writeDb(db);
+        }
+        const count = $('liveMemberCount');
+        if (count) count.textContent = String(members.length);
+        list.innerHTML = members.length ? members.map(member => `<div class="member"><div class="member-avatar">${escapeHtml((member.name || 'U').charAt(0).toUpperCase())}</div><div class="member-info"><div class="member-name">${escapeHtml(member.name)}</div><div class="member-meta">${escapeHtml(member.phone || '')}</div></div><span class="member-role">${member.role === 'Admin' ? 'ADMIN' : 'MEMBER'}</span></div>`).join('') : '<div class="empty-note">No members have joined yet.</div>';
+      } catch (error) {
+        console.error('Could not refresh members:', error);
+      }
+    }, 5000);
+  };
+
+  let savedSession = null;
+  try { savedSession = JSON.parse(sessionStorage.getItem('upkeep_session_resume_v1') || 'null'); }
+  catch { sessionStorage.removeItem('upkeep_session_resume_v1'); }
+  if (savedSession?.phone && savedSession?.community) {
+    let enteredFromCache = false;
+    selectedType = savedSession.type === 'MESS' ? 'MESS' : 'PG';
+    currentCommunity = savedSession.community;
+    const cachedCommunity = readDb().communities.find(item => item.key === keyFor(selectedType, currentCommunity));
+    const cachedMember = cachedCommunity?.members.find(item => item.phone === savedSession.phone);
+    if (cachedMember) {
+      currentUser = { name: cachedMember.name, phone: cachedMember.phone, role: cachedMember.role };
+      enterApp();
+      enteredFromCache = true;
+      document.body.classList.remove('upkeep-booting');
+      clearTimeout(window.upkeepBootFallback);
+    }
+    (async () => {
+      selectedType = savedSession.type === 'MESS' ? 'MESS' : 'PG';
+      currentCommunity = savedSession.community;
+      let roomState = null;
+      if (apiToken()) {
+        try {
+          const response = await fetch('/api/rooms/current', { headers: { Authorization: `Bearer ${apiToken()}` } });
+          if (response.ok) roomState = await response.json();
+          else if (response.status === 401) {
+            sessionStorage.removeItem('upkeep_api_session_v1');
+            sessionStorage.removeItem('upkeep_session_resume_v1');
+          }
+        } catch (error) {
+          console.warn('Could not restore the saved UpKeep session from the server:', error);
+        }
+      }
+
+      if (roomState?.room) {
+        const room = roomState.room;
+        selectedType = room.type === 'Mess' ? 'MESS' : 'PG';
+        currentCommunity = room.name;
+        const member = roomState.members.find(item => item.contact === savedSession.phone) ||
+          roomState.members.find(item => item.name === savedSession.name);
+        if (!member) return;
+        const db = readDb();
+        const key = keyFor(selectedType, currentCommunity);
+        let community = db.communities.find(item => item.key === key);
+        if (!community) {
+          community = { key, type: selectedType, name: currentCommunity, token: room.token, admin: null, members: [], owner: {}, createdAt: Date.now() };
+          db.communities.push(community);
+        }
+        community.token = room.token;
+        community.location = room.address || '';
+        community.admin = { name: room.admin || '', phone: roomState.members.find(item => item.name === room.admin)?.contact || '' };
+        community.members = roomState.members.map(item => ({
+          name: item.name,
+          phone: item.contact || '',
+          role: item.name === room.admin ? 'Admin' : 'Member',
+          profile: { contact: item.contact || '', whatsapp: item.wa || '', email: item.email || '', address: item.address || '' },
+        }));
+        writeDb(db);
+        currentUser = { name: member.name, phone: member.contact || savedSession.phone, role: member.name === room.admin ? 'Admin' : 'Member' };
+      } else {
+        const community = readDb().communities.find(item => item.key === keyFor(selectedType, currentCommunity));
+        const member = community?.members.find(item => item.phone === savedSession.phone);
+        if (!member) return;
+        currentUser = { name: member.name, phone: member.phone, role: member.role };
+      }
+
+      sessionStorage.setItem('upkeep_session_resume_v1', JSON.stringify({
+        type: selectedType, community: currentCommunity, phone: currentUser.phone, name: currentUser.name, role: currentUser.role, page: 'home',
+      }));
+      if (!enteredFromCache) enterApp();
+      else {
+        $('drawerUserName').textContent = currentUser.name;
+        $('adminBadge').style.display = currentUser.role === 'Admin' ? 'inline-block' : 'none';
+      }
+      if ('Notification' in window && Notification.permission === 'granted') {
+        enablePhoneNotifications(pushButton).catch(() => {});
+      }
+    })().catch(error => console.error('Could not restore the UpKeep session:', error)).finally(() => {
+      document.body.classList.remove('upkeep-booting');
+      clearTimeout(window.upkeepBootFallback);
+    });
+  } else {
+    document.body.classList.remove('upkeep-booting');
+    clearTimeout(window.upkeepBootFallback);
+  }
+})();

@@ -1,0 +1,13 @@
+{
+  "name": "UpKeep PG & Mess Manager",
+  "short_name": "UpKeep",
+  "description": "Manage PG and mess tasks, bills, and member turns.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#fffdf7",
+  "theme_color": "#fffdf7",
+  "icons": [
+    { "src": "/upkeep-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

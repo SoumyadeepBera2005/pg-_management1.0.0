@@ -1,0 +1,105 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import mysql from 'mysql2/promise';
+import dotenv from 'dotenv';
+
+dotenv.config();
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+async function init() {
+  const dbName = process.env.DB_NAME || 'prent_db';
+  const ssl = process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : undefined;
+  const conn = await mysql.createConnection({
+    host: process.env.DB_HOST,
+    port: Number(process.env.DB_PORT || 3306),
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    ssl,
+    allowPublicKeyRetrieval: process.env.DB_SSL !== 'true',
+    charset: 'utf8mb4',
+  });
+
+  try {
+    await conn.query(
+      `CREATE DATABASE IF NOT EXISTS \`${dbName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
+    );
+    await conn.query(`USE \`${dbName}\``);
+
+    const sql = await fs.readFile(path.join(__dirname, 'schema.sql'), 'utf8');
+    const statements = sql
+      .split(/;\s*\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    for (const stmt of statements) {
+      await conn.query(stmt);
+    }
+
+    const [cols] = await conn.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'bill_shares' AND COLUMN_NAME = 'paid_at'`,
+      [dbName]
+    );
+    if (cols.length === 0) {
+      await conn.query('ALTER TABLE bill_shares ADD COLUMN paid_at BIGINT NULL');
+    }
+
+    const [billSequenceCols] = await conn.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'bill_shares' AND COLUMN_NAME = 'sequence_order'`,
+      [dbName]
+    );
+    if (billSequenceCols.length === 0) {
+      await conn.query('ALTER TABLE bill_shares ADD COLUMN sequence_order INT UNSIGNED NOT NULL DEFAULT 0');
+      await conn.query(
+        `UPDATE bill_shares bs
+         JOIN bills b ON b.id = bs.bill_id
+         JOIN members m ON m.room_id = b.room_id AND m.name = bs.member_name
+         SET bs.sequence_order = m.schedule_order
+         WHERE b.bill_type = 'ind'`
+      );
+      await conn.query(
+        `UPDATE bills b
+         SET b.turn_member_name = (
+           SELECT bs.member_name FROM bill_shares bs
+           WHERE bs.bill_id = b.id
+           ORDER BY bs.sequence_order ASC, bs.member_name ASC LIMIT 1
+         ), b.paid_by = NULL, b.paid_at = NULL
+         WHERE b.bill_type = 'ind'`
+      );
+    }
+
+    const [memCols] = await conn.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'members' AND COLUMN_NAME IN ('dob', 'photo_url')`,
+      [dbName]
+    );
+    const existingMemCols = new Set(memCols.map((c) => c.COLUMN_NAME));
+    if (!existingMemCols.has('dob')) {
+      await conn.query("ALTER TABLE members ADD COLUMN dob VARCHAR(20) NOT NULL DEFAULT '' AFTER gender");
+    }
+    if (!existingMemCols.has('photo_url')) {
+      await conn.query('ALTER TABLE members ADD COLUMN photo_url MEDIUMTEXT NULL AFTER dob');
+    }
+
+    const [choreMemberCols] = await conn.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'chore_members' AND COLUMN_NAME = 'sequence_order'`,
+      [dbName]
+    );
+    if (choreMemberCols.length === 0) {
+      await conn.query('ALTER TABLE chore_members ADD COLUMN sequence_order INT UNSIGNED NOT NULL DEFAULT 0');
+    }
+
+    console.log(`Initialized database "${dbName}" with ${statements.length} MySQL tables successfully.`);
+  } finally {
+    await conn.end();
+  }
+}
+
+init().catch((err) => {
+  console.error('Failed to initialize database:', err);
+  process.exit(1);
+});

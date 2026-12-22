@@ -1,0 +1,10 @@
+{
+  "name": "upkeep-full-stack",
+  "private": true,
+  "scripts": {
+    "dev:server": "npm --prefix backend run dev",
+    "start:server": "npm --prefix backend start",
+    "dev:client": "npm --prefix client run dev",
+    "db:init": "npm --prefix backend run db:init"
+  }
+}
