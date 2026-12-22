@@ -995,6 +995,9 @@
     const rawTitle = visiblePageTitle();
     if (!rawTitle) return;
     const title = rawTitle === 'Tasks History' ? 'Task Manage' : rawTitle === 'Bills History' ? 'Bill Sharing' : rawTitle;
+    const rootSections = new Set(['Bill Sharing', 'Task Manage', 'Meal System', 'Rule Inform', 'Report', 'Help and Support', 'Your Bills', 'Your Task', 'Your Bazaar', 'My Delegation', 'My Undertaking', 'PG/Mess Members', 'PG/Mess Owner Details']);
+    const savedRoot = breadcrumbs.find((crumb, index) => index > 0 && !crumb.kind);
+    if (rootSections.has(title) && savedRoot && savedRoot.label !== title) breadcrumbs = [breadcrumbs[0]];
     const route = activePageRoute || currentPage || title.toLowerCase();
     let baseIndex = breadcrumbs.findIndex((crumb, index) => index > 0 && !crumb.kind && crumb.label === title);
     if (baseIndex >= 0) {
