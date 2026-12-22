@@ -22,7 +22,7 @@ export function App() {
           doc.head.append(style);
           const script = doc.createElement('script');
           script.id = 'upkeep-flow-overrides';
-          script.src = '/upkeep-flow-overrides.js?v=20261222-bill-history-breadcrumb-v6';
+          script.src = '/upkeep-flow-overrides.js?v=20261222-bazaar-history-currency-v11';
           doc.body.append(script);
         }}
       />
