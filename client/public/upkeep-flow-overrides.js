@@ -257,7 +257,7 @@
     $('contentPage').classList.add('bsw');
     (initialMealFlow ? Promise.resolve(initialMealFlow) : mealApi('/flow')).then(flow => {
       const me = Number(flow.members.find(member => member.name === currentUser.name)?.id || 0);
-      const assigned = flow.phase === 'bazaar' && Number(flow.ownerId) === me;
+      const assigned = flow.phase === 'bazaar' && Number(flow.ownerId) === me && Number(flow.handoverById) === me;
       const waiting = flow.phase === 'bazaar' && Number(flow.handoverToId) === me;
       const panel = $('contentPage').querySelector('.bs');
       if (!panel || $('contentPage').querySelector('h1')?.textContent !== (isDelegation ? 'My Delegation' : 'My Undertaking')) return;
@@ -278,8 +278,11 @@
           const targetId = Number($('bazaarDelegateChoice').value);
           const target = flow.members.find(member => Number(member.id) === targetId);
           if (!target) return;
+          const button = $('sendBazaarDelegation');
+          button.disabled = true;
+          button.textContent = 'Sending...';
           try { await mealApi('/flow/handover', { method: 'POST', body: JSON.stringify({ memberId: target.id, memberName: target.name }) }); invalidateMealCache(); toast('Bazaar sent to My Undertaking.'); renderHandoverTasks('delegation'); }
-          catch (error) { toast(error.message); }
+          catch (error) { toast(error.message); button.disabled = false; button.textContent = 'Delegate Done'; }
         };
       } else {
         const from = flow.members.find(member => Number(member.id) === Number(flow.handoverById));
@@ -314,8 +317,8 @@
     if (tasksChanged && heading === 'Tasks History' && workspace?.querySelector('[data-upkeep-task-tab="history"].on')) {
       renderSharedList('mytasks', 'history');
     }
-    if (tasksChanged && heading === 'Your Delegation') renderHandoverTasks('delegation');
-    if (tasksChanged && heading === 'Your Undertaking') renderHandoverTasks('undertaking');
+    if (tasksChanged && heading === 'My Delegation') renderHandoverTasks('delegation');
+    if (tasksChanged && heading === 'My Undertaking') renderHandoverTasks('undertaking');
     if (billsChanged && heading === 'Bill Sharing' && workspace?.querySelector('[data-tab="all"].on')) {
       workspace.querySelector('[data-tab="all"]')?.click();
     }
@@ -328,7 +331,7 @@
     if (taskLifecycleSyncBusy || !apiToken() || !currentUser || $('homePage')?.style.display !== 'none') return;
     const workspace = $('contentPage');
     const heading = workspace?.querySelector('h1')?.textContent;
-    const isTaskPage = ['Your Task', 'Task Manage', 'Tasks History', 'Your Delegation', 'Your Undertaking'].includes(heading);
+    const isTaskPage = ['Your Task', 'Task Manage', 'Tasks History', 'My Delegation', 'My Undertaking'].includes(heading);
     if (!isTaskPage) return;
     taskLifecycleSyncBusy = true;
     try {
@@ -336,8 +339,8 @@
       const state = await response.json();
       if (!response.ok || !applyTasksState(state)) return;
       if (heading === 'Your Task') renderSharedList('mytasks');
-      else if (heading === 'Your Delegation') renderHandoverTasks('delegation');
-      else if (heading === 'Your Undertaking') renderHandoverTasks('undertaking');
+      else if (heading === 'My Delegation') renderHandoverTasks('delegation');
+      else if (heading === 'My Undertaking') renderHandoverTasks('undertaking');
       else if (heading === 'Task Manage' && workspace.querySelector('[data-upkeep-task-tab="all"].on')) renderSharedList('mytasks', 'all');
       else if (heading === 'Tasks History' && workspace.querySelector('[data-upkeep-task-tab="history"].on')) renderSharedList('mytasks', 'history');
     } catch (error) {
@@ -870,7 +873,7 @@
     const pendingForMe = Number(mealFlow.handoverToId || 0) === me;
     // Keep a delegated Bazaar in My Delegation until the recipient accepts it.
     // Like task handovers, the sender must not retain active Done/Handover actions.
-    const myBazaar = mealFlow.phase === 'bazaar' && ownerId === me && !mealFlow.handoverToId;
+    const myBazaar = mealFlow.phase === 'bazaar' && ownerId === me && !mealFlow.handoverById && !mealFlow.handoverToId;
     const mealsByDate = new Map();
     mealFlow.mealHistory.forEach(item => {
       const date = new Date(Number(item.createdAt)).toLocaleDateString('en-CA');
@@ -1076,7 +1079,21 @@
         if (mealView === 'bazaar-history') renderMealPage('bazaar-add');
       });
     });
-    $('contentPage').querySelector('[data-bazaar-handover]')?.addEventListener('click', () => {
+    $('contentPage').querySelector('[data-bazaar-handover]')?.addEventListener('click', async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.textContent = 'Preparing...';
+      try {
+        await mealApi('/flow/handover/start', { method: 'POST' });
+        invalidateMealCache();
+        await loadMealFlow();
+        toast('Choose a member to receive the Bazaar.');
+      } catch (error) {
+        toast(error.message);
+        button.disabled = false;
+        button.textContent = 'Bazaar Handover';
+        return;
+      }
       activePageRoute = 'delegation';
       renderHandoverTasks('delegation', mealFlow);
     });

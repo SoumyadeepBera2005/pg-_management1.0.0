@@ -96,13 +96,29 @@ router.post('/flow/meal', requireAuth, async (req, res, next) => {
   } catch (err) { if (conn) await conn.rollback().catch(() => {}); next(err); } finally { if (conn) conn.release(); }
 });
 
+router.post('/flow/handover/start', requireAuth, async (req, res, next) => {
+  let conn;
+  try {
+    conn = await pool.getConnection(); await conn.beginTransaction(); await ensureMealFlow(conn, req.auth.roomId);
+    const [[state]] = await conn.query('SELECT * FROM meal_flow_state WHERE room_id = ? FOR UPDATE', [req.auth.roomId]);
+    if (state.phase !== 'bazaar' || Number(state.bazaar_owner_id) !== Number(req.auth.memberId)) {
+      await conn.rollback(); return res.status(403).json({ error: 'This bazaar is not assigned to you.' });
+    }
+    if (state.handover_by_member_id || state.handover_to_member_id) {
+      await conn.rollback(); return res.status(409).json({ error: 'This bazaar handover has already started.' });
+    }
+    await conn.query('UPDATE meal_flow_state SET handover_by_member_id = ?, handover_to_member_id = NULL WHERE room_id = ?', [req.auth.memberId, req.auth.roomId]);
+    await conn.commit(); res.json({ ok: true });
+  } catch (err) { if (conn) await conn.rollback().catch(() => {}); next(err); } finally { if (conn) conn.release(); }
+});
+
 router.post('/flow/handover', requireAuth, async (req, res, next) => {
   const targetId = Number(req.body?.memberId);
   let conn;
   try {
     conn = await pool.getConnection(); await conn.beginTransaction(); await ensureMealFlow(conn, req.auth.roomId);
     const [[state]] = await conn.query('SELECT * FROM meal_flow_state WHERE room_id = ? FOR UPDATE', [req.auth.roomId]);
-    if (state.phase !== 'bazaar' || Number(state.bazaar_owner_id) !== Number(req.auth.memberId) || !targetId || targetId === Number(req.auth.memberId)) { await conn.rollback(); return res.status(403).json({ error: 'This bazaar is not assigned to you or the selected member is invalid.' }); }
+    if (state.phase !== 'bazaar' || Number(state.bazaar_owner_id) !== Number(req.auth.memberId) || Number(state.handover_by_member_id) !== Number(req.auth.memberId) || state.handover_to_member_id || !targetId || targetId === Number(req.auth.memberId)) { await conn.rollback(); return res.status(403).json({ error: 'Start the Bazaar handover first and choose another member.' }); }
     const [targets] = await conn.query('SELECT id FROM members WHERE id = ? AND room_id = ?', [targetId, req.auth.roomId]);
     if (!targets.length) { await conn.rollback(); return res.status(404).json({ error: 'Member not found.' }); }
     await conn.query('UPDATE meal_flow_state SET handover_by_member_id = ?, handover_to_member_id = ? WHERE room_id = ?', [req.auth.memberId, targetId, req.auth.roomId]);
@@ -126,7 +142,7 @@ router.post('/flow/complete', requireAuth, async (req, res, next) => {
   try {
     conn = await pool.getConnection(); await conn.beginTransaction();
     const [[state]] = await conn.query('SELECT * FROM meal_flow_state WHERE room_id = ? FOR UPDATE', [req.auth.roomId]);
-    if (!state || state.phase !== 'bazaar' || Number(state.bazaar_owner_id) !== Number(req.auth.memberId)) { await conn.rollback(); return res.status(403).json({ error: 'This bazaar is not assigned to you.' }); }
+    if (!state || state.phase !== 'bazaar' || Number(state.bazaar_owner_id) !== Number(req.auth.memberId) || state.handover_by_member_id) { await conn.rollback(); return res.status(403).json({ error: 'This bazaar is not available to complete. Finish or cancel the handover first.' }); }
     const dateStr = requestedDate;
     const [days] = await conn.query('SELECT id FROM meal_days WHERE room_id = ? AND meal_date = ?', [req.auth.roomId, dateStr]);
     if (!days.length) { await conn.rollback(); return res.status(400).json({ error: 'Add at least one bazaar item first.' }); }
