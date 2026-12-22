@@ -4,7 +4,7 @@ self.addEventListener('push', event => {
   catch { payload = { body: event.data?.text() || 'There is a new UpKeep update.' }; }
   event.waitUntil(self.registration.showNotification(payload.title || 'UpKeep', {
     body: payload.body || 'There is a new community update.',
-    icon: '/upkeep-icon.svg',
+    icon: '/upkeep-logo.jpeg',
     data: { url: payload.url || '/' },
   }));
 });

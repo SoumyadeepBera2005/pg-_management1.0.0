@@ -8,6 +8,6 @@
   "background_color": "#fffdf7",
   "theme_color": "#fffdf7",
   "icons": [
-    { "src": "/upkeep-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+    { "src": "/upkeep-logo.jpeg", "sizes": "1024x1024", "type": "image/jpeg", "purpose": "any" }
   ]
 }
