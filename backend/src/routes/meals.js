@@ -118,12 +118,14 @@ router.post('/flow/accept', requireAuth, async (req, res, next) => {
 });
 
 router.post('/flow/complete', requireAuth, async (req, res, next) => {
+  const requestedDate = String(req.body?.date || todayKey()).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(requestedDate)) return res.status(400).json({ error: 'Invalid Bazaar date.' });
   let conn;
   try {
     conn = await pool.getConnection(); await conn.beginTransaction();
     const [[state]] = await conn.query('SELECT * FROM meal_flow_state WHERE room_id = ? FOR UPDATE', [req.auth.roomId]);
     if (!state || state.phase !== 'bazaar' || Number(state.bazaar_owner_id) !== Number(req.auth.memberId)) { await conn.rollback(); return res.status(403).json({ error: 'This bazaar is not assigned to you.' }); }
-    const dateStr = todayKey();
+    const dateStr = requestedDate;
     const [days] = await conn.query('SELECT id FROM meal_days WHERE room_id = ? AND meal_date = ?', [req.auth.roomId, dateStr]);
     if (!days.length) { await conn.rollback(); return res.status(400).json({ error: 'Add at least one bazaar item first.' }); }
     const [items] = await conn.query('SELECT name, category, amount, unit, price FROM bazaar_items WHERE meal_day_id = ? ORDER BY sort_order, id', [days[0].id]);

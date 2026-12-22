@@ -999,7 +999,7 @@
         total, nextMemberName,
         completedAt,
       };
-      const request = mealApi('/flow/complete', { method: 'POST' });
+      const request = mealApi('/flow/complete', { method: 'POST', body: JSON.stringify({ date: mealDateKey() }) });
       mealFlow.bazaarHistory = [completedEntry, ...previous.bazaarHistory];
       const sequenceLength = Math.max(1, (mealFlow.sequence || []).length);
       mealFlow.turnIndex = (Number(mealFlow.turnIndex || 0) + 1) % sequenceLength;
