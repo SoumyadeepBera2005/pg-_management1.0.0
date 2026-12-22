@@ -212,11 +212,17 @@
       if (isDelegation) {
         const ownerIndex = flow.sequence.findIndex(member => Number(member.id) === me);
         const nextMember = flow.sequence[(ownerIndex + 1) % Math.max(1, flow.sequence.length)];
-        const options = nextMember ? `<option value="${nextMember.id}">${escapeHtml(nextMember.name)} &#183; Next turn</option>` : '';
-        panel.insertAdjacentHTML('beforeend', `<article class="bs-card"><div class="bs-more"><b>Today's Bazaar</b><p>Choose who will take over your Bazaar.</p><select id="bazaarDelegateChoice" class="bs-select">${options}</select><button class="bs-done" id="sendBazaarDelegation">Delegate Bazaar</button></div></article>`);
+        if (flow.handoverToId) {
+          const handedTo = flow.members.find(member => Number(member.id) === Number(flow.handoverToId));
+          panel.insertAdjacentHTML('beforeend', `<article class="bs-card"><div class="bs-more"><b>Today's Bazaar</b><p>Delegated to ${escapeHtml(handedTo?.name || 'Member')}. Waiting for acceptance.</p></div></article>`);
+          return;
+        }
+        const options = flow.members.filter(member => Number(member.id) !== me).map(member => `<option value="${member.id}" ${Number(member.id) === Number(nextMember?.id) ? 'selected' : ''}>${escapeHtml(member.name)}${Number(member.id) === Number(nextMember?.id) ? ' (Next turn)' : ''}</option>`).join('');
+        panel.insertAdjacentHTML('beforeend', `<article class="bs-card"><div class="bs-more"><b>Today's Bazaar</b><p>Choose who will take over your Bazaar.</p><label for="bazaarDelegateChoice">Delegate Member</label><select id="bazaarDelegateChoice" class="bs-select">${options}</select><button class="bs-done" id="sendBazaarDelegation">Delegate Done</button></div></article>`);
         $('sendBazaarDelegation').onclick = async () => {
           const targetId = Number($('bazaarDelegateChoice').value);
           const target = flow.members.find(member => Number(member.id) === targetId);
+          if (!target) return;
           try { await mealApi('/flow/handover', { method: 'POST', body: JSON.stringify({ memberId: target.id, memberName: target.name }) }); invalidateMealCache(); toast('Bazaar sent to My Undertaking.'); renderHandoverTasks('delegation'); }
           catch (error) { toast(error.message); }
         };
@@ -803,7 +809,16 @@
     const ownerId = Number(mealFlow.ownerId || 0);
     const pendingForMe = Number(mealFlow.handoverToId || 0) === me;
     const myBazaar = mealFlow.phase === 'bazaar' && ownerId === me;
-    const historyRows = mealView === 'meal-history' ? mealFlow.mealHistory.map(item => `<article class="bs-card"><div class="bs-more"><b>${escapeHtml(item.slot)} - ${escapeHtml(item.memberName)}</b><div class="bs-line"><span>Date and time</span><b>${mealDateTime(item.createdAt)}</b></div><div class="bs-line"><span>Members</span><b>${Number(item.count)}</b></div><div class="bs-line"><span>Menu</span><b>${escapeHtml(item.menu)}</b></div><div class="bs-line"><span>Next meal by</span><b>${escapeHtml(item.nextMemberName || '—')}</b></div></div></article>`).join('') : mealFlow.bazaarHistory.map(item => `<article class="bs-card"><div class="bs-more"><b>${escapeHtml(item.memberName)}${item.for ? ` (for ${escapeHtml(item.for)})` : ''}</b><div class="bs-line"><span>Date and time</span><b>${mealDateTime(item.completedAt)}</b></div>${item.items.map(row => `<div class="bs-line"><span>${escapeHtml(row.name)}, ${Number(row.amount)} ${escapeHtml(row.unit)}</span><b>${String.fromCharCode(8377)}${Number(row.price).toFixed(2)}</b></div>`).join('')}<div class="bs-line"><span>Total amount</span><b>${String.fromCharCode(8377)}${Number(item.total).toFixed(2)}</b></div><div class="bs-line"><span>Next bazaar</span><b>${escapeHtml(item.nextMemberName || '—')}</b></div></div></article>`).join('');
+    const groupedMeals = new Map();
+    mealFlow.mealHistory.forEach(item => {
+      const date = new Date(Number(item.createdAt)).toLocaleDateString('en-CA');
+      const key = `${item.memberName}|${date}`;
+      if (!groupedMeals.has(key)) groupedMeals.set(key, { memberName: item.memberName, meals: [] });
+      groupedMeals.get(key).meals.push(item);
+    });
+    const historyRows = mealView === 'meal-history'
+      ? [...groupedMeals.values()].map(group => `<article class="bs-card meal-history-group"><div class="bs-more"><b class="meal-history-member">${escapeHtml(group.memberName)}</b>${group.meals.sort((a, b) => (a.slot === 'Lunch' ? -1 : 1) - (b.slot === 'Lunch' ? -1 : 1)).map(item => `<div class="meal-history-slot"><b>${escapeHtml(item.slot)}</b><div class="bs-line"><span>Date and time</span><b>${mealDateTime(item.createdAt)}</b></div><div class="bs-line"><span>Members</span><b>${Number(item.count)}</b></div><div class="bs-line"><span>Menu</span><b>${escapeHtml(item.menu)}</b></div><div class="bs-line"><span>Next meal by</span><b>${escapeHtml(item.nextMemberName || '—')}</b></div></div>`).join('')}</div></article>`).join('')
+      : mealFlow.bazaarHistory.map(item => `<article class="bs-card"><div class="bs-more"><b>${escapeHtml(item.memberName)}${item.for ? ` (for ${escapeHtml(item.for)})` : ''}</b><div class="bs-line"><span>Date and time</span><b>${mealDateTime(item.completedAt)}</b></div>${item.items.map(row => `<div class="bs-line"><span>${escapeHtml(row.name)}, ${Number(row.amount)} ${escapeHtml(row.unit)}</span><b>${String.fromCharCode(8377)}${Number(row.price).toFixed(2)}</b></div>`).join('')}<div class="bs-line"><span>Total amount</span><b>${String.fromCharCode(8377)}${Number(item.total).toFixed(2)}</b></div><div class="bs-line"><span>Next bazaar</span><b>${escapeHtml(item.nextMemberName || '—')}</b></div></div></article>`).join('');
     const todayItems = mealDayState?.bazaar?.items || [];
     const total = todayItems.reduce((sum, item) => sum + Number(item.price || 0), 0);
     const editingBazaarItem = todayItems.find(item => String(item.id) === String(bazaarEditingItemId));
@@ -965,6 +980,10 @@
       renderMealPage('your-bazaar');
       return;
     }
+    if (page === 'tasks') {
+      renderSharedList('mytasks', 'all');
+      return;
+    }
     return previousFeatureRenderer(page);
   };
 
@@ -977,7 +996,10 @@
   function activePageView() {
     const mealTab = $('contentPage')?.querySelector('.meal-options-tabs .on');
     const mealSection = $('contentPage')?.querySelector('.meal-section-tabs .on');
-    if (mealTab) return { label: mealTab.textContent.trim(), kind: 'meal', view: mealTab.dataset.mealView };
+    if (mealTab) return {
+      label: mealTab.textContent.trim(), kind: 'meal', view: mealTab.dataset.mealView,
+      parent: mealSection ? { label: mealSection.textContent.trim(), kind: 'meal', view: mealSection.dataset.mealView } : null,
+    };
     if (mealSection) return { label: mealSection.textContent.trim(), kind: 'meal', view: mealSection.dataset.mealView };
     const taskTab = $('contentPage')?.querySelector('[data-upkeep-task-tab].on');
     if (taskTab) return { label: taskTab.textContent.trim(), kind: 'tasks', view: taskTab.dataset.upkeepTaskTab };
@@ -1010,7 +1032,11 @@
     const view = rawTitle === 'Tasks History'
       ? { label: 'Tasks History', kind: 'tasks', view: 'history' }
       : activePageView();
-    if (view && view.label && view.label !== title) {
+    if (view?.parent && view.parent.label !== title) {
+      breadcrumbs = breadcrumbs.slice(0, baseIndex + 1);
+      breadcrumbs.push({ label: view.parent.label, route, kind: view.parent.kind, view: view.parent.view });
+      if (view.label !== view.parent.label) breadcrumbs.push({ label: view.label, route, kind: view.kind, view: view.view });
+    } else if (view && view.label && view.label !== title) {
       breadcrumbs = breadcrumbs.slice(0, baseIndex + 1);
       breadcrumbs.push({ label: view.label, route, kind: view.kind, view: view.view });
     }
@@ -1039,7 +1065,7 @@
         return;
       }
       activePageRoute = target.route;
-      if (target.kind === 'meal') renderMealPage(target.view || 'meal');
+      if (target.kind === 'meal') renderMealPage(target.view === 'bazaar' ? 'bazaar-add' : target.view || 'meal');
       else if (target.kind === 'tasks') renderSharedList('mytasks', target.view);
       else if (target.kind === 'shared') renderSharedList(target.route === 'bill' ? 'bills' : target.route, target.view);
       else if (target.kind === 'rules') renderRulesPage(target.view);
