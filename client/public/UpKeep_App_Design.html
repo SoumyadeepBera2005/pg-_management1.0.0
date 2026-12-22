@@ -94,12 +94,14 @@ input,select,textarea{width:100%;height:54px;border:1px solid var(--line);border
 .home-content{width:min(1100px,100%);margin:0 auto;padding:25px clamp(16px,4vw,40px) 30px}
 .home-section-title{font-size:17px;font-weight:850;margin:0 0 14px;color:#1d2b3b}
 .quick-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;margin-bottom:27px}
-.quick-action{min-height:112px;border:1px solid #e7ebef;border-radius:17px;background:#fff;box-shadow:0 5px 18px #162b3d0a;padding:16px 12px;display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;text-align:left;color:#20364b;transition:transform .18s,box-shadow .18s}
-.quick-action:hover{transform:translateY(-3px);box-shadow:0 10px 24px #162b3d16}
+.quick-action{min-height:112px;border:1.5px solid #d5dfea;border-radius:17px;background:#fff;box-shadow:0 8px 22px #162b3d14;padding:16px 12px;display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;text-align:left;color:#20364b;transition:transform .18s,border-color .18s,box-shadow .18s}
+.quick-action:hover{transform:translateY(-3px);border-color:#f3a23c;box-shadow:0 13px 28px #162b3d20}
+.quick-action:focus-visible,.secondary-action:focus-visible{outline:3px solid #f3a23c;outline-offset:3px}
 .quick-icon{width:39px;height:39px;border-radius:12px;display:grid;place-items:center;background:#edf6ff;color:#147ea6;font-size:20px}
 .quick-action strong{font-size:13px;line-height:1.25}
 .home-secondary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px}
-.secondary-action{min-height:88px;border:1px solid #e7ebef;border-radius:16px;background:#fff;padding:15px;display:flex;align-items:center;gap:12px;text-align:left;color:#26384a;font-weight:800;box-shadow:0 4px 14px #162b3d08}
+.secondary-action{min-height:88px;border:1.5px solid #d5dfea;border-radius:16px;background:#fff;padding:15px;display:flex;align-items:center;gap:12px;text-align:left;color:#26384a;font-weight:800;box-shadow:0 8px 22px #162b3d12;transition:transform .18s,border-color .18s,box-shadow .18s}
+.secondary-action:hover{transform:translateY(-3px);border-color:#f3a23c;box-shadow:0 13px 28px #162b3d1c}
 .secondary-action .quick-icon{flex:0 0 39px;background:#fff3e6;color:#c36b13}
 .page-back{display:inline-flex;align-items:center;gap:8px;border:0;background:#f1f5f8;color:#2b536d;border-radius:11px;padding:10px 14px;font-weight:800;margin:0 0 20px}
 .floating-chat{position:fixed;z-index:18;right:20px;bottom:94px;touch-action:none}

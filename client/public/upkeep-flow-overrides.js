@@ -1101,4 +1101,138 @@
     document.body.classList.remove('upkeep-booting');
     clearTimeout(window.upkeepBootFallback);
   }
+
+  // Persist community chat on the API so every signed-in room member sees the
+  // same conversation, regardless of device or browser storage.
+  let chatPollTimer = null;
+  let typingStopTimer = null;
+  let typingSentAt = 0;
+  let chatLoadInProgress = false;
+  let lastChatMessageId = '';
+  const chatBox = $('chatMessages');
+  const chatForm = $('chatForm');
+  const chatInput = $('chatInput');
+  const chatWindow = $('chatWindow');
+  const typingIndicator = document.createElement('div');
+  typingIndicator.className = 'upkeep-chat-typing';
+  typingIndicator.setAttribute('aria-live', 'polite');
+  chatForm.insertAdjacentElement('beforebegin', typingIndicator);
+  const typingStyle = document.createElement('style');
+  typingStyle.textContent = '.upkeep-chat-typing{min-height:0;padding:0 14px;background:#f7fafc;color:#16749a;font-size:12px;font-weight:650}.upkeep-chat-typing:not(:empty){padding-top:7px;padding-bottom:7px}.chat-message .chat-sender{font-size:12px;font-weight:800;color:#08799b}.chat-message .chat-time{font-size:10px;color:#718096;margin-top:6px}';
+  document.head.append(typingStyle);
+
+  const chatRequest = async (path, options = {}) => {
+    const response = await fetch(apiUrl(path), {
+      ...options,
+      headers: { Authorization: `Bearer ${apiToken()}`, ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) },
+    });
+    const payload = await readApiJson(response);
+    if (!response.ok) throw new Error(payload.error || 'Chat request failed');
+    return payload;
+  };
+  const chatTime = value => {
+    const date = new Date(Number(value));
+    return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  };
+  const renderSharedChat = payload => {
+    if (!chatBox) return;
+    const messages = Array.isArray(payload.messages) ? payload.messages : [];
+    const stayAtBottom = chatBox.scrollHeight - chatBox.scrollTop - chatBox.clientHeight < 70;
+    const safe = value => escapeHtml(String(value || ''));
+    chatBox.innerHTML = messages.map(message => {
+      const mine = Number(message.memberId) === Number(payload.currentMemberId);
+      const reply = message.replyText ? `<div class="chat-quote"><b>${safe(message.replyName)}</b><br>${safe(message.replyText)}</div>` : '';
+      return `<div class="chat-message ${mine ? 'mine' : ''}"><div class="chat-sender">${safe(message.name)}</div>${reply}<div class="chat-text">${safe(message.text)}</div><div class="chat-time">${safe(chatTime(message.createdAt))}${mine ? ', ✓ Sent' : ''}</div></div>`;
+    }).join('') || '<div class="chat-empty">No messages yet. Start the conversation.</div>';
+    const typing = (payload.typing || []).map(item => item.name).filter(Boolean);
+    typingIndicator.textContent = typing.length === 1
+      ? `${typing[0]} is typing…`
+      : typing.length > 1 ? `${typing.join(', ')} are typing…` : '';
+    const newestId = messages.length ? String(messages[messages.length - 1].id) : '';
+    if (stayAtBottom || (newestId && newestId !== lastChatMessageId)) chatBox.scrollTop = chatBox.scrollHeight;
+    lastChatMessageId = newestId;
+  };
+  const refreshSharedChat = async () => {
+    if (!apiToken() || chatLoadInProgress) return;
+    chatLoadInProgress = true;
+    try {
+      const payload = await chatRequest('/api/chat');
+      renderSharedChat(payload);
+    } catch (error) {
+      console.warn('Could not refresh community chat:', error);
+    } finally {
+      chatLoadInProgress = false;
+    }
+  };
+  // The original design runs a local-storage render on its live timer and
+  // whenever the chat bubble opens. Route those calls through the server too,
+  // or they overwrite the shared messages with an empty local conversation.
+  renderChat = () => { if (apiToken()) refreshSharedChat(); };
+  const sendTypingState = typing => {
+    if (!apiToken()) return;
+    chatRequest('/api/chat/typing', { method: 'POST', body: JSON.stringify({ typing }) }).catch(() => {});
+  };
+  const beginChatPolling = () => {
+    if (chatPollTimer) clearInterval(chatPollTimer);
+    refreshSharedChat();
+    chatPollTimer = setInterval(refreshSharedChat, 1000);
+  };
+  chatForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const text = chatInput.value.trim();
+    if (!text || !apiToken()) return;
+    const submitButton = chatForm.querySelector('button[type="submit"]');
+    if (submitButton) submitButton.disabled = true;
+    try {
+      await chatRequest('/api/chat', {
+        method: 'POST',
+        body: JSON.stringify({ text, reply: window.chatReply || null }),
+      });
+      chatInput.value = '';
+      window.chatReply = null;
+      if (typeof window.showReply === 'function') window.showReply();
+      sendTypingState(false);
+      clearTimeout(typingStopTimer);
+      await refreshSharedChat();
+    } catch (error) {
+      toast(error.message || 'Message could not be sent');
+    } finally {
+      if (submitButton) submitButton.disabled = false;
+    }
+  }, true);
+  chatInput.addEventListener('input', () => {
+    if (!chatInput.value.trim()) {
+      clearTimeout(typingStopTimer);
+      sendTypingState(false);
+      return;
+    }
+    if (Date.now() - typingSentAt > 1800) {
+      typingSentAt = Date.now();
+      sendTypingState(true);
+    }
+    clearTimeout(typingStopTimer);
+    typingStopTimer = setTimeout(() => sendTypingState(false), 2800);
+  });
+  chatInput.addEventListener('blur', () => {
+    clearTimeout(typingStopTimer);
+    sendTypingState(false);
+  });
+  $('chatBubble').addEventListener('click', () => {
+    if (chatWindow.style.display !== 'none') beginChatPolling();
+  });
+  // Mobile browsers may throttle timers after the app is backgrounded. Resume
+  // the live room feed as soon as this page becomes active again.
+  window.addEventListener('focus', () => { if (apiToken()) beginChatPolling(); });
+  window.addEventListener('pageshow', () => { if (apiToken()) beginChatPolling(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && apiToken()) beginChatPolling();
+  });
+  if (currentUser && apiToken()) beginChatPolling();
+  const originalEnterAppForChat = enterApp;
+  enterApp = function (...args) {
+    const result = originalEnterAppForChat.apply(this, args);
+    if (apiToken()) beginChatPolling();
+    return result;
+  };
 })();

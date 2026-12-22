@@ -18,7 +18,7 @@ export function App() {
           doc.head.append(style);
           const script = doc.createElement('script');
           script.id = 'upkeep-flow-overrides';
-          script.src = '/upkeep-flow-overrides.js?v=20261222-task-creators';
+          script.src = '/upkeep-flow-overrides.js?v=20261222-shared-chat-live-v2';
           doc.body.append(script);
         }}
       />

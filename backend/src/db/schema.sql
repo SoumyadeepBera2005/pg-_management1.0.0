@@ -179,3 +179,27 @@ CREATE TABLE IF NOT EXISTS task_reminder_deliveries (
   FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
   FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
 ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS room_chat_messages (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  room_id BIGINT UNSIGNED NOT NULL,
+  member_id BIGINT UNSIGNED NULL,
+  member_name VARCHAR(120) NOT NULL,
+  message VARCHAR(500) NOT NULL,
+  reply_name VARCHAR(120) NULL,
+  reply_text VARCHAR(500) NULL,
+  created_at BIGINT UNSIGNED NOT NULL,
+  KEY ix_room_chat_room_id (room_id, id),
+  FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
+  FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE SET NULL
+) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS chat_typing (
+  room_id BIGINT UNSIGNED NOT NULL,
+  member_id BIGINT UNSIGNED NOT NULL,
+  member_name VARCHAR(120) NOT NULL,
+  typing_at BIGINT UNSIGNED NOT NULL,
+  PRIMARY KEY (room_id, member_id),
+  FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE,
+  FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
+) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

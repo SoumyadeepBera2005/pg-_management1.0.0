@@ -9,6 +9,7 @@ import mealRoutes from './routes/meals.js';
 import ruleRoutes from './routes/rules.js';
 import notificationRoutes from './routes/notifications.js';
 import pushRoutes from './routes/push.js';
+import chatRoutes from './routes/chat.js';
 
 const app = express();
 
@@ -41,6 +42,7 @@ app.use('/api/meals', mealRoutes);
 app.use('/api/rules', ruleRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/push', pushRoutes);
+app.use('/api/chat', chatRoutes);
 
 app.use((err, _req, res, _next) => {
   const transientDatabaseError = ['ENOTFOUND', 'EAI_AGAIN', 'ECONNRESET', 'ETIMEDOUT'].includes(err.code);
