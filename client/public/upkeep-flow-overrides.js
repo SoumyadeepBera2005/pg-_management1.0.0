@@ -260,7 +260,8 @@
         if (historyView) {
           if (item.historyKind === 'shared-bill') {
             const paidMembers = (item.members || []).filter(phone => item.paid?.[phone]);
-            const expanded = String(expandedHistoryBillId) === String(item.id);
+            const historyKey = `shared:${item.id}`;
+            const expanded = expandedHistoryBillId === historyKey;
             const details = (item.members || []).map(phone => {
               const paidAt = item.paid?.[phone];
               const time = paidAt ? new Date(Number(paidAt)).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
@@ -269,7 +270,11 @@
             return `<div class="bs-card"><button class="bs-row" data-upkeep-toggle-history-bill="${attr(String(item.id))}" aria-expanded="${expanded}" aria-controls="history-bill-detail-${attr(String(item.id))}"><span><b>${escapeHtml(item.name)}</b><small>Shared, ${paidMembers.length} of ${item.members.length} paid</small></span><span class="bs-amt">\u20b9${Number(item.total).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</span></button>${expanded ? `<div class="bs-more" id="history-bill-detail-${attr(String(item.id))}">${details}</div>` : ''}</div>`;
           }
           const time = new Date(item.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-          return `<div class="bs-card"><div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>${item.type === 'ind' ? 'Individual bill' : 'Shared bill'} \u00b7 Paid by ${escapeHtml(item.who)}<br>${time}</small></span><span class="bs-amt">\u20b9${Number(item.amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div></div>`;
+          const historyKey = `payment:${item.id}`;
+          const expanded = expandedHistoryBillId === historyKey;
+          const typeName = item.type === 'ind' ? 'Individual' : 'Shared';
+          const details = `<div class="bs-line"><span>Bill type</span><b>${typeName}</b></div><div class="bs-line"><span>Amount paid</span><b>\u20b9${Number(item.amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></div><div class="bs-line"><span>Paid by</span><b>${escapeHtml(item.who)}</b></div><div class="bs-line"><span>Paid on</span><b>${time}</b></div>`;
+          return `<div class="bs-card"><button class="bs-row" data-upkeep-toggle-history-payment="${attr(String(item.id))}" aria-expanded="${expanded}" aria-controls="history-payment-detail-${attr(String(item.id))}"><span><b>${escapeHtml(item.name)}</b><small>${typeName} bill \u00b7 Paid by ${escapeHtml(item.who)}</small></span><span class="bs-amt">\u20b9${Number(item.amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></button>${expanded ? `<div class="bs-more" id="history-payment-detail-${attr(String(item.id))}">${details}</div>` : ''}</div>`;
         }
         const billMembers = item.members || [];
         const paidMembers = billMembers.filter(phone => item.paid?.[phone]);
@@ -322,9 +327,11 @@
         : 'No tasks in this PG / Mess yet.';
     workspace.innerHTML = `<div class="bs"><div class="bs-bar"><button class="bs-back" id="sharedListBack">\u2190</button><h1>${title}</h1></div>${tabs}${list || `<div class="empty-note">${empty}</div>`}</div>`;
     $('sharedListBack').onclick = () => historyView ? renderSharedList('bills', billHistoryReturnView) : goHome();
-    workspace.querySelectorAll('[data-upkeep-toggle-history-bill]').forEach(button => button.addEventListener('click', () => {
+    workspace.querySelectorAll('[data-upkeep-toggle-history-bill], [data-upkeep-toggle-history-payment]').forEach(button => button.addEventListener('click', () => {
       const billId = button.dataset.upkeepToggleHistoryBill;
-      expandedHistoryBillId = String(expandedHistoryBillId) === String(billId) ? null : billId;
+      const paymentId = button.dataset.upkeepToggleHistoryPayment;
+      const historyKey = billId ? `shared:${billId}` : `payment:${paymentId}`;
+      expandedHistoryBillId = expandedHistoryBillId === historyKey ? null : historyKey;
       renderSharedList('bills', 'history');
     }));
   }
