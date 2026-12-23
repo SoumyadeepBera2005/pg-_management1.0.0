@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import pool from '../config/db.js';
 import { requireAuth } from '../middleware/auth.js';
+import { addNotification } from '../utils/roomState.js';
 
 const router = Router();
 
@@ -43,6 +44,12 @@ router.post('/', requireAuth, async (req, res, next) => {
        (room_id, reporter_member_id, reported_member_id, subject, reason, created_at)
        VALUES (?, ?, ?, ?, ?, ?)`,
       [req.auth.roomId, req.auth.memberId, targets[0].id, subject, reason, Date.now()]
+    );
+    await addNotification(
+      pool,
+      req.auth.roomId,
+      `New report from ${req.auth.memberName}: ${subject}`,
+      [reportedMemberName]
     );
     res.status(201).json({ ok: true });
   } catch (error) {

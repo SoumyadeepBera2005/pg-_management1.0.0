@@ -56,7 +56,7 @@ router.post('/', requireAuth, async (req, res, next) => {
     await addNotification(conn, req.auth.roomId, `New task: ${name}`, members);
     await conn.commit();
 
-    for (const member of members) sendPushToMember(conn, req.auth.roomId, member, {
+    for (const member of members) sendPushToMember(pool, req.auth.roomId, member, {
       title: 'UpKeep – New Task Added',
       body: `${name}${choreType === 'ind' && turn ? ` · Turn: ${turn}` : ''}`,
       url: `/chores?choreId=${ins.insertId}`,
@@ -288,7 +288,7 @@ router.post('/:id/delegate', requireAuth, async (req, res, next) => {
     );
     await addNotification(conn, req.auth.roomId, `${req.auth.memberName} handed over “${chore.name}” to ${targetName}`);
     await conn.commit();
-    sendPushToMember(conn, req.auth.roomId, targetName, {
+    sendPushToMember(pool, req.auth.roomId, targetName, {
       title: 'UpKeep · Task handed over', body: `${req.auth.memberName} handed over “${chore.name}” to you.`,
       url: '/undertaking',
     }).catch(() => {});
@@ -390,7 +390,7 @@ router.post('/:id/complete', requireAuth, async (req, res, next) => {
       await conn.query('UPDATE chores SET chore_type = \'ind\', last_json = ?, turn_member_name = ?, next_member_name = ? WHERE id = ?', [JSON.stringify({ by: who, t: ts }), nextMember, cmRows[(nextIndex + 1) % cmRows.length]?.member_name || nextMember, choreId]);
       await addNotification(conn, req.auth.roomId, `${nextMember}: it is your turn for “${chore.name}”`);
       await conn.commit();
-      sendPushToMember(conn, req.auth.roomId, nextMember, { title: 'UpKeep – Your Turn', body: `It is your turn for “${chore.name}”`, url: `/chores?choreId=${choreId}` }).catch(() => {});
+      sendPushToMember(pool, req.auth.roomId, nextMember, { title: 'UpKeep – Your Turn', body: `It is your turn for “${chore.name}”`, url: `/chores?choreId=${choreId}` }).catch(() => {});
       return res.json(await getChoresSnapshot(conn, req.auth.roomId));
     }
     if (myRow.completed_at != null) {
@@ -452,7 +452,7 @@ router.post('/:id/complete', requireAuth, async (req, res, next) => {
     await conn.commit();
 
     if (nextTurnPushTarget) {
-      sendPushToMember(conn, req.auth.roomId, nextTurnPushTarget, {
+      sendPushToMember(pool, req.auth.roomId, nextTurnPushTarget, {
         title: 'UpKeep – Your Turn Today!',
         body: `It is your turn for “${chore.name}”`,
         url: `/chores?choreId=${choreId}`,
