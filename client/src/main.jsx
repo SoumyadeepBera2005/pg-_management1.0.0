@@ -38,7 +38,7 @@ export function App() {
           doc.head.append(style);
           const script = doc.createElement('script');
           script.id = 'upkeep-flow-overrides';
-          script.src = '/upkeep-flow-overrides.js?v=20261223-bazaar-delegation-seed-v43';
+          script.src = '/upkeep-flow-overrides.js?v=20261223-bazaar-delegation-seed-v44';
           doc.body.append(script);
         }}
       />

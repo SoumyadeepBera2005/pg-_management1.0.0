@@ -216,10 +216,11 @@
 
   let visibleMealHandoverSignature = '';
   let mealHandoverRefreshBusy = false;
+  let mealMutationInFlight = 0;
   async function refreshVisibleMealHandover() {
     const isVisible = () => $('contentPage')?.style.display !== 'none' && $('homePage')?.style.display === 'none';
     const heading = isVisible() ? $('contentPage')?.querySelector('h1')?.textContent : '';
-    if (mealHandoverRefreshBusy || !apiToken() || !['My Delegation', 'My Undertaking'].includes(heading)) return;
+    if (mealHandoverRefreshBusy || mealMutationInFlight > 0 || !apiToken() || !['My Delegation', 'My Undertaking'].includes(heading)) return;
     mealHandoverRefreshBusy = true;
     try {
       const flow = await mealApi('/flow');
@@ -290,6 +291,7 @@
           mealLoadedAt = Date.now();
           toast('Bazaar sent to My Undertaking.');
           renderHandoverTasks('delegation', flow);
+          mealMutationInFlight++;
           mealApi('/flow/handover', { method: 'POST', body: JSON.stringify({ memberId: target.id, memberName: target.name }) })
             .catch(error => {
               flow.handoverToId = prevTo;
@@ -297,7 +299,8 @@
               invalidateMealCache();
               toast(error.message);
               renderHandoverTasks('delegation');
-            });
+            })
+            .finally(() => { mealMutationInFlight = Math.max(0, mealMutationInFlight - 1); });
         };
       } else {
         const from = flow.members.find(member => Number(member.id) === Number(flow.handoverById));
@@ -311,12 +314,13 @@
           mealLoadedAt = Date.now();
           toast('Bazaar accepted. It is now your turn.');
           renderMealPage('your-bazaar');
+          mealMutationInFlight++;
           mealApi('/flow/accept', { method: 'POST' }).catch(error => {
             Object.assign(flow, prev);
             if (mealFlow) Object.assign(mealFlow, prev);
             invalidateMealCache();
             toast(error.message);
-          });
+          }).finally(() => { mealMutationInFlight = Math.max(0, mealMutationInFlight - 1); });
         };
       }
     }).catch(error => console.warn('Could not load Bazaar handover:', error));
@@ -1236,12 +1240,13 @@
       activePageRoute = 'delegation';
       toast('Choose a member to receive the Bazaar.');
       renderHandoverTasks('delegation', mealFlow);
+      mealMutationInFlight++;
       mealApi('/flow/handover/start', { method: 'POST' }).catch(error => {
         mealFlow.handoverById = prevBy;
         mealFlow.handoverToId = prevTo;
         invalidateMealCache();
         toast(error.message);
-      });
+      }).finally(() => { mealMutationInFlight = Math.max(0, mealMutationInFlight - 1); });
     });
   }
 
