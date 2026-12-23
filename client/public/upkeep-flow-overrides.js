@@ -658,7 +658,30 @@
       });
     }
     home.querySelectorAll('.quick-action, .secondary-action').forEach(card => card.classList.add('home-responsibility-card'));
+    $('bottomBar')?.querySelectorAll('.bottom-item').forEach(x => x.classList.toggle('active', x.dataset.bottomPage === 'home'));
     return result;
+  };
+  if (!$('upkeepBottomHomeStyle')) {
+    const style = document.createElement('style');
+    style.id = 'upkeepBottomHomeStyle';
+    style.textContent = `.bottom-item[data-bottom-page="home"] .bottom-icon{background:#fff0dc;color:#bd5f08}@media(max-width:600px){.bottom-bar{padding:7px 4px calc(7px + env(safe-area-inset-bottom))}.bottom-item{font-size:9.5px;padding:4px 2px}}`;
+    document.head.appendChild(style);
+  }
+  renderBottomBar = function () {
+    const items = [['home', 'Home', '🏠'], ['bill', 'Bill Sharing', '💸'], ['tasks', 'Task Manage', '🧹'], ['rules', 'Rule Inform', '⚖️']];
+    if (selectedType === 'MESS') items.splice(3, 0, ['meal', 'Meal System', '🍽️']);
+    $('bottomBar').innerHTML = items.map(([id, label, ico]) => `<button class="bottom-item" data-bottom-page="${id}"><span class="bottom-icon">${ico}</span><span>${label}</span></button>`).join('');
+    $('bottomBar').classList.add('visible');
+    $('bottomBar').querySelectorAll('[data-bottom-page]').forEach(b => b.addEventListener('click', () => {
+      if (b.dataset.bottomPage === 'home') {
+        activePageRoute = null;
+        pageBackStack.length = 0;
+        breadcrumbs = [{ label: 'Home', route: 'home' }];
+        originalGoHome();
+      } else {
+        openPage(b.dataset.bottomPage);
+      }
+    }));
   };
   const pageBackStack = [];
   let activePageRoute = null;
@@ -1766,7 +1789,7 @@
     : Notification.requestPermission();
   async function enablePhoneNotifications(button, permissionPromise = null) {
     if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-      button.textContent = 'Phone notifications unavailable';
+      if (button) button.textContent = 'Phone notifications unavailable';
       return;
     }
     try {
@@ -1803,8 +1826,9 @@
   }
 
   const notificationSubhead = document.querySelector('#notificationOverlay .notification-subhead');
+  let pushButton = null;
   if (notificationSubhead) {
-    const pushButton = document.createElement('button');
+    pushButton = document.createElement('button');
     pushButton.type = 'button';
     pushButton.textContent = 'Enable phone notifications';
     pushButton.addEventListener('click', () => enablePhoneNotifications(pushButton));

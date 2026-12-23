@@ -1,3 +1,11 @@
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', event => {
+  event.waitUntil(self.clients.claim());
+});
+
 self.addEventListener('push', event => {
   let payload = {};
   try { payload = event.data ? event.data.json() : {}; }
@@ -5,6 +13,9 @@ self.addEventListener('push', event => {
   event.waitUntil(self.registration.showNotification(payload.title || 'UpKeep', {
     body: payload.body || 'There is a new community update.',
     icon: '/upkeep-logo.jpeg',
+    badge: '/upkeep-logo.jpeg',
+    tag: `upkeep-${Date.now()}`,
+    renotify: true,
     data: { url: payload.url || '/' },
   }));
 });

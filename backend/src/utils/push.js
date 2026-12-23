@@ -43,11 +43,16 @@ async function deliverToSubscriptions(conn, rows, payload) {
   );
 }
 
-export async function sendPushToRoom(conn, roomId, payload) {
-  const [rows] = await conn.query(
-    'SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE room_id = ?',
-    [roomId]
-  );
+export async function sendPushToRoom(conn, roomId, payload, excludeMemberId = null) {
+  const [rows] = excludeMemberId
+    ? await conn.query(
+        'SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE room_id = ? AND member_id <> ?',
+        [roomId, excludeMemberId]
+      )
+    : await conn.query(
+        'SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE room_id = ?',
+        [roomId]
+      );
   await deliverToSubscriptions(conn, rows, payload);
 }
 

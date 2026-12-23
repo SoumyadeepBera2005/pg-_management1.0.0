@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import pool from '../config/db.js';
 import { requireAuth } from '../middleware/auth.js';
+import { sendPushToRoom } from '../utils/push.js';
 
 const router = Router();
 
@@ -39,6 +40,11 @@ router.post('/', requireAuth, async (req, res, next) => {
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
       [req.auth.roomId, req.auth.memberId, req.auth.memberName, message, replyName, replyText, Date.now()]
     );
+    sendPushToRoom(pool, req.auth.roomId, {
+      title: `${req.auth.memberName} (Group Chat)`,
+      body: message.slice(0, 120),
+      url: '/',
+    }, req.auth.memberId).catch(() => {});
     res.status(201).json({
       id: result.insertId, memberId: req.auth.memberId, name: req.auth.memberName,
       text: message, replyName, replyText, createdAt: Date.now(),
