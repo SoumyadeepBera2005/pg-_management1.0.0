@@ -325,16 +325,43 @@
   async function syncSharedManagement() {
     if (!apiToken() || !currentUser || !currentCommunity) return;
     const headers = { Authorization: `Bearer ${apiToken()}` };
-    const [billResponse, taskResponse] = await Promise.all([
-      fetch(apiUrl('/api/bills'), { headers }), fetch(apiUrl('/api/chores'), { headers }),
+    const [billResponse, taskResponse, memberResponse] = await Promise.all([
+      fetch(apiUrl('/api/bills'), { headers }),
+      fetch(apiUrl('/api/chores'), { headers }),
+      fetch(apiUrl('/api/members'), { headers }),
     ]);
     if (!billResponse.ok || !taskResponse.ok) return;
-    const [billState, taskState] = await Promise.all([billResponse.json(), taskResponse.json()]);
+    const [billState, taskState, memberList] = await Promise.all([
+      billResponse.json(),
+      taskResponse.json(),
+      memberResponse.ok ? memberResponse.json() : Promise.resolve(null),
+    ]);
     const billsChanged = applyBillsState(billState);
     const tasksChanged = applyTasksState(taskState);
+    let membersChanged = false;
+    if (Array.isArray(memberList)) {
+      const db = readDb();
+      const community = db.communities.find(item => item.key === keyFor(selectedType, currentCommunity));
+      if (community) {
+        const nextMembers = memberList.map(member => ({
+          name: member.name,
+          phone: member.contact || '',
+          role: member.name === community.admin?.name ? 'Admin' : 'Member',
+          profile: { contact: member.contact || '', whatsapp: member.wa || '', email: member.email || '', address: member.address || '' },
+        }));
+        if (JSON.stringify(community.members.map(m => [m.name, m.phone, m.role])) !== JSON.stringify(nextMembers.map(m => [m.name, m.phone, m.role]))) {
+          community.members = nextMembers;
+          writeDb(db);
+          membersChanged = true;
+        }
+      }
+    }
     const workspace = $('contentPage');
     const isWorkspaceVisible = workspace?.style.display !== 'none' && $('homePage')?.style.display === 'none';
     const heading = isWorkspaceVisible ? workspace.querySelector('h1')?.textContent : '';
+    if (membersChanged && !isWorkspaceVisible && $('homePage')?.style.display !== 'none') {
+      renderHome();
+    }
     if (billsChanged && heading === 'Your Bills') renderFeaturePage('bills');
     if (billsChanged && heading === 'Bills History') renderSharedList('bills', 'history');
     if (tasksChanged && heading === 'Your Task') renderFeaturePage('mytasks');
@@ -1767,7 +1794,7 @@
   setInterval(() => {
     syncSharedManagement().catch(error => console.error('Could not sync bills/tasks:', error));
     pollNotifications();
-  }, 15000);
+  }, 3000);
   setInterval(syncVisibleTaskPage, 2500);
   setInterval(refreshVisibleMealHandover, 2500);
   setInterval(refreshVisibleReportPage, 5000);
@@ -1878,7 +1905,9 @@
     pendingNotificationPermission = null;
 
     const loginButton = $('loginForm').querySelector('button[type="submit"]');
+    const originalLoginText = loginButton.textContent;
     loginButton.disabled = true;
+    loginButton.textContent = 'Logging in...';
     try {
       const response = await fetch(apiUrl('/api/auth/login'), {
         method: 'POST',
@@ -1927,6 +1956,7 @@
       $('loginStatus').className = 'status show';
     } finally {
       loginButton.disabled = false;
+      loginButton.textContent = originalLoginText;
     }
   }, true);
 

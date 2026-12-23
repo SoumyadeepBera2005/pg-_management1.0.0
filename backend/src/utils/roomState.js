@@ -1,4 +1,6 @@
 import { todayKey } from './schedule.js';
+import pool from '../config/db.js';
+import { sendPushToMember, sendPushToRoom } from './push.js';
 
 function parseJson(val, fallback) {
   if (val == null) return fallback;
@@ -11,13 +13,21 @@ function parseJson(val, fallback) {
 }
 
 export async function addNotification(conn, roomId, message, targetNames = null) {
+  const cleanMsg = String(message).slice(0, 255);
   const names = targetNames == null ? [null] : [...new Set((Array.isArray(targetNames) ? targetNames : [targetNames]).filter(Boolean))];
   if (!names.length) return;
   for (const name of names) {
     const [members] = name ? await conn.query('SELECT id FROM members WHERE room_id = ? AND LOWER(name) = LOWER(?) LIMIT 1', [roomId, name]) : [[]];
     if (name && !members.length) continue;
     await conn.query('INSERT INTO notifications (room_id, member_id, message) VALUES (?, ?, ?)',
-      [roomId, members[0]?.id || null, String(message).slice(0, 255)]);
+      [roomId, members[0]?.id || null, cleanMsg]);
+  }
+  if (targetNames == null) {
+    sendPushToRoom(pool, roomId, { title: 'UpKeep', body: cleanMsg, url: '/' }).catch(() => {});
+  } else {
+    names.forEach(name => {
+      sendPushToMember(pool, roomId, name, { title: 'UpKeep', body: cleanMsg, url: '/' }).catch(() => {});
+    });
   }
 }
 
@@ -160,25 +170,53 @@ export async function hydrateRoom(conn, roomId) {
   if (roomRows.length === 0) return null;
   const r = roomRows[0];
 
-  const [memberRows] = await conn.query(
-    `SELECT id, name, age, gender, dob, photo_url, contact, wa, email, address, schedule_order
-     FROM members
-     WHERE room_id = ?
-     ORDER BY schedule_order ASC, id ASC`,
-    [roomId]
-  );
+  const [
+    [memberRows],
+    [billRows],
+    [billShareRows],
+    [paymentRows],
+    [choreRows],
+    [choreMemberRows],
+    [choreHistoryRows],
+    [ruleRows],
+    [noteRows],
+    mealDay,
+  ] = await Promise.all([
+    pool.query(
+      `SELECT id, name, age, gender, dob, photo_url, contact, wa, email, address, schedule_order
+       FROM members
+       WHERE room_id = ?
+       ORDER BY schedule_order ASC, id ASC`,
+      [roomId]
+    ),
+    pool.query(`SELECT * FROM bills WHERE room_id = ? ORDER BY id ASC`, [roomId]),
+    pool.query(
+      `SELECT bs.bill_id, bs.member_name, bs.paid_at
+       FROM bill_shares bs
+       JOIN bills b ON b.id = bs.bill_id
+       WHERE b.room_id = ?`,
+      [roomId]
+    ),
+    pool.query(`SELECT * FROM bill_payments WHERE room_id = ? ORDER BY paid_at ASC, id ASC`, [roomId]),
+    pool.query(
+      `SELECT c.*, creator.name AS created_by_name
+       FROM chores c LEFT JOIN members creator ON creator.id = c.created_by_member_id
+       WHERE c.room_id = ? ORDER BY c.sort_order ASC, c.id ASC`,
+      [roomId]
+    ),
+    pool.query(
+      `SELECT cm.chore_id, cm.member_name, cm.completed_at, cm.sequence_order
+       FROM chore_members cm
+       JOIN chores c ON c.id = cm.chore_id
+       WHERE c.room_id = ?`,
+      [roomId]
+    ),
+    pool.query(`SELECT * FROM chore_history WHERE room_id = ? ORDER BY completed_at ASC, id ASC`, [roomId]),
+    pool.query(`SELECT id, rule_title, rule_text FROM rules WHERE room_id = ? ORDER BY sort_order ASC, id ASC`, [roomId]),
+    pool.query(`SELECT id, message, created_at FROM notifications WHERE room_id = ? ORDER BY id DESC LIMIT 40`, [roomId]),
+    getMealDay(pool, roomId, todayKey()),
+  ]);
 
-  const [billRows] = await conn.query(
-    `SELECT * FROM bills WHERE room_id = ? ORDER BY id ASC`,
-    [roomId]
-  );
-  const [billShareRows] = await conn.query(
-    `SELECT bs.bill_id, bs.member_name, bs.paid_at
-     FROM bill_shares bs
-     JOIN bills b ON b.id = bs.bill_id
-     WHERE b.room_id = ?`,
-    [roomId]
-  );
   const shareMap = new Map();
   const sharePaidMap = new Map();
   for (const s of billShareRows) {
@@ -190,46 +228,11 @@ export async function hydrateRoom(conn, roomId) {
     }
   }
 
-  const [paymentRows] = await conn.query(
-    `SELECT * FROM bill_payments WHERE room_id = ? ORDER BY paid_at ASC, id ASC`,
-    [roomId]
-  );
-
-  const [choreRows] = await conn.query(
-    `SELECT c.*, creator.name AS created_by_name
-     FROM chores c LEFT JOIN members creator ON creator.id = c.created_by_member_id
-     WHERE c.room_id = ? ORDER BY c.sort_order ASC, c.id ASC`,
-    [roomId]
-  );
-  const [choreMemberRows] = await conn.query(
-    `SELECT cm.chore_id, cm.member_name, cm.completed_at, cm.sequence_order
-     FROM chore_members cm
-     JOIN chores c ON c.id = cm.chore_id
-     WHERE c.room_id = ?`,
-    [roomId]
-  );
   const choreMemberMap = new Map();
   for (const cm of choreMemberRows) {
     if (!choreMemberMap.has(cm.chore_id)) choreMemberMap.set(cm.chore_id, []);
     choreMemberMap.get(cm.chore_id).push(cm);
   }
-
-  const [choreHistoryRows] = await conn.query(
-    `SELECT * FROM chore_history WHERE room_id = ? ORDER BY completed_at ASC, id ASC`,
-    [roomId]
-  );
-
-  const [ruleRows] = await conn.query(
-    `SELECT id, rule_title, rule_text FROM rules WHERE room_id = ? ORDER BY sort_order ASC, id ASC`,
-    [roomId]
-  );
-
-  const [noteRows] = await conn.query(
-    `SELECT id, message, created_at FROM notifications WHERE room_id = ? ORDER BY id DESC LIMIT 40`,
-    [roomId]
-  );
-
-  const mealDay = await getMealDay(conn, roomId, todayKey());
 
   const seq = memberRows.map((m) => m.name);
   const seqT = seq.length ? Number(r.schedule_index || 0) % seq.length : 0;

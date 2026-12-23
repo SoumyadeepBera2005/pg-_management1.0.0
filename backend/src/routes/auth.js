@@ -2,7 +2,7 @@ import { Router } from 'express';
 import pool from '../config/db.js';
 import { requireAuth } from '../middleware/auth.js';
 import { generateSessionToken, generateUniqueRoomToken, hashToken } from '../utils/token.js';
-import { hydrateRoom } from '../utils/roomState.js';
+import { addNotification, hydrateRoom } from '../utils/roomState.js';
 
 const router = Router();
 
@@ -148,6 +148,7 @@ router.post('/login', async (req, res, next) => {
         [room.id, memberName, contact, nextOrder]
       );
       memberId = ins.insertId;
+      await addNotification(conn, room.id, `${memberName} joined ${room.name || roomType}`);
     }
 
     if (setupCompleteNow || !room.admin_member_id) {
