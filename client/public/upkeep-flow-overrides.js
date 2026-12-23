@@ -217,15 +217,17 @@
   let visibleMealHandoverSignature = '';
   let mealHandoverRefreshBusy = false;
   async function refreshVisibleMealHandover() {
-    const heading = $('contentPage')?.querySelector('h1')?.textContent;
+    const isVisible = () => $('contentPage')?.style.display !== 'none' && $('homePage')?.style.display === 'none';
+    const heading = isVisible() ? $('contentPage')?.querySelector('h1')?.textContent : '';
     if (mealHandoverRefreshBusy || !apiToken() || !['My Delegation', 'My Undertaking'].includes(heading)) return;
     mealHandoverRefreshBusy = true;
     try {
       const flow = await mealApi('/flow');
+      if (!isVisible()) return;
       const signature = JSON.stringify([flow.phase, flow.ownerId, flow.handoverById, flow.handoverToId]);
       if (visibleMealHandoverSignature && signature !== visibleMealHandoverSignature) {
         visibleMealHandoverSignature = signature;
-        renderHandoverTasks(heading === 'My Delegation' ? 'delegation' : 'undertaking');
+        renderHandoverTasks(heading === 'My Delegation' ? 'delegation' : 'undertaking', flow);
       } else if (!visibleMealHandoverSignature) {
         visibleMealHandoverSignature = signature;
       }
@@ -377,12 +379,13 @@
 
   let reportRefreshBusy = false;
   async function refreshVisibleReportPage() {
-    if (reportRefreshBusy || reportTab !== 'mine' || !apiToken() || $('contentPage')?.querySelector('h1')?.textContent !== 'Report') return;
+    const isVisible = () => $('contentPage')?.style.display !== 'none' && $('homePage')?.style.display === 'none';
+    if (reportRefreshBusy || reportTab !== 'mine' || !apiToken() || !isVisible() || $('contentPage')?.querySelector('h1')?.textContent !== 'Report') return;
     reportRefreshBusy = true;
     const previous = JSON.stringify(reportsOnMe);
     try {
       await loadReportsOnMe();
-      if (previous !== JSON.stringify(reportsOnMe) && reportTab === 'mine') renderReportPage('mine');
+      if (isVisible() && previous !== JSON.stringify(reportsOnMe) && reportTab === 'mine') renderReportPage('mine');
     } catch (error) {
       console.warn('Could not refresh reports on this member:', error);
     } finally {
