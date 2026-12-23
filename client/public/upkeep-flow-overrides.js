@@ -275,22 +275,43 @@
         }
         const options = flow.members.filter(member => Number(member.id) !== me).map(member => `<option value="${member.id}" ${Number(member.id) === Number(nextMember?.id) ? 'selected' : ''}>${escapeHtml(member.name)}${Number(member.id) === Number(nextMember?.id) ? ' (Next turn)' : ''}</option>`).join('');
         panel.insertAdjacentHTML('beforeend', `<article class="bs-card" data-bazaar-handover-card><div class="bs-more"><b>Today's Bazaar</b><p>Choose who will take over your Bazaar.</p><label for="bazaarDelegateChoice">Delegate Member</label><select id="bazaarDelegateChoice" class="bs-select">${options}</select><button class="bs-done" id="sendBazaarDelegation">Delegate Done</button></div></article>`);
-        $('sendBazaarDelegation').onclick = async () => {
+        $('sendBazaarDelegation').onclick = () => {
           const targetId = Number($('bazaarDelegateChoice').value);
           const target = flow.members.find(member => Number(member.id) === targetId);
           if (!target) return;
-          const button = $('sendBazaarDelegation');
-          button.disabled = true;
-          button.textContent = 'Sending...';
-          try { await mealApi('/flow/handover', { method: 'POST', body: JSON.stringify({ memberId: target.id, memberName: target.name }) }); invalidateMealCache(); toast('Bazaar sent to My Undertaking.'); renderHandoverTasks('delegation'); }
-          catch (error) { toast(error.message); button.disabled = false; button.textContent = 'Delegate Done'; }
+          const prevTo = flow.handoverToId;
+          flow.handoverToId = target.id;
+          if (mealFlow) mealFlow.handoverToId = target.id;
+          mealLoadedAt = Date.now();
+          toast('Bazaar sent to My Undertaking.');
+          renderHandoverTasks('delegation', flow);
+          mealApi('/flow/handover', { method: 'POST', body: JSON.stringify({ memberId: target.id, memberName: target.name }) })
+            .catch(error => {
+              flow.handoverToId = prevTo;
+              if (mealFlow) mealFlow.handoverToId = prevTo;
+              invalidateMealCache();
+              toast(error.message);
+              renderHandoverTasks('delegation');
+            });
         };
       } else {
         const from = flow.members.find(member => Number(member.id) === Number(flow.handoverById));
         panel.insertAdjacentHTML('beforeend', `<article class="bs-card" data-bazaar-handover-card><div class="bs-more"><b>Today's Bazaar</b><p>Handed over by ${escapeHtml(from?.name || 'Member')}</p><button class="bs-done" id="acceptBazaarDelegation">Accept</button></div></article>`);
-        $('acceptBazaarDelegation').onclick = async () => {
-          try { await mealApi('/flow/accept', { method: 'POST' }); invalidateMealCache(); await loadMealFlow(); toast('Bazaar accepted. It is now your turn.'); await renderMealPage('your-bazaar'); }
-          catch (error) { toast(error.message); }
+        $('acceptBazaarDelegation').onclick = () => {
+          const prev = { ownerId: flow.ownerId, handoverById: flow.handoverById, handoverToId: flow.handoverToId };
+          flow.ownerId = me;
+          flow.handoverById = null;
+          flow.handoverToId = null;
+          if (mealFlow) Object.assign(mealFlow, { ownerId: me, handoverById: null, handoverToId: null });
+          mealLoadedAt = Date.now();
+          toast('Bazaar accepted. It is now your turn.');
+          renderMealPage('your-bazaar');
+          mealApi('/flow/accept', { method: 'POST' }).catch(error => {
+            Object.assign(flow, prev);
+            if (mealFlow) Object.assign(mealFlow, prev);
+            invalidateMealCache();
+            toast(error.message);
+          });
         };
       }
     }).catch(error => console.warn('Could not load Bazaar handover:', error));
@@ -956,14 +977,40 @@
       expandedBazaarHistoryId = String(expandedBazaarHistoryId) === String(id) ? null : id;
       renderMealPage('bazaar-history');
     }));
-    $('contentPage').querySelector('[data-meal-submit]')?.addEventListener('click', async event => {
-      try {
-        const result = await mealApi('/flow/meal', { method: 'POST', body: JSON.stringify({ date: mealDateKey(), slot: $('mealSlot').value, count: $('mealCount').value, menu: $('mealMenu').value }) });
-        invalidateMealCache();
-        if (result.phase === 'bazaar') { toast('Lunch and Dinner added. Your Bazaar is ready.'); renderMealPage('meal-history'); }
-        else { toast('Meal saved. Add the other meal slot next.'); renderMealPage('meal-add'); }
+    $('contentPage').querySelector('[data-meal-submit]')?.addEventListener('click', () => {
+      const slot = $('mealSlot').value;
+      const count = Number($('mealCount').value);
+      const menu = $('mealMenu').value.trim();
+      if (!slot || !Number.isInteger(count) || count < 1 || !menu) {
+        toast('Choose Lunch or Dinner and enter at least one member and a menu.');
+        return;
       }
-      catch (error) { toast(error.message); }
+      const prev = {
+        mealSlots: [...(mealFlow.mealSlots || [])],
+        phase: mealFlow.phase,
+        ownerId: mealFlow.ownerId,
+        mealHistory: mealFlow.mealHistory || [],
+      };
+      const nextSlots = [...new Set([...prev.mealSlots, slot])];
+      const nextPhase = nextSlots.length >= 2 ? 'bazaar' : 'meal';
+      const nextMemberName = savedSequence[(Number(mealFlow.turnIndex || 0) + 1) % Math.max(1, savedSequence.length)]?.name || '';
+      mealFlow.mealSlots = nextSlots;
+      mealFlow.phase = nextPhase;
+      mealFlow.ownerId = nextPhase === 'bazaar' ? me : prev.ownerId;
+      mealFlow.mealHistory = [{ id: `pending-${Date.now()}`, memberName: currentUser.name, slot, count, menu, nextMemberName, createdAt: Date.now() }, ...prev.mealHistory];
+      mealLoadedAt = Date.now();
+      if (nextPhase === 'bazaar') { toast('Lunch and Dinner added. Your Bazaar is ready.'); renderMealPage('meal-history'); }
+      else { toast('Meal saved. Add the other meal slot next.'); renderMealPage('meal-add'); }
+      mealApi('/flow/meal', { method: 'POST', body: JSON.stringify({ date: mealDateKey(), slot, count, menu }) })
+        .catch(error => {
+          mealFlow.mealSlots = prev.mealSlots;
+          mealFlow.phase = prev.phase;
+          mealFlow.ownerId = prev.ownerId;
+          mealFlow.mealHistory = prev.mealHistory;
+          invalidateMealCache();
+          toast(error.message);
+          renderMealPage('meal-add');
+        });
     });
     $('contentPage').querySelector('[data-meal-edit-sequence]')?.addEventListener('click', () => {
       if (mealSequenceEditing) mealSequenceDraft = (mealFlow.sequence || []).map(member => ({ ...member }));
@@ -971,20 +1018,40 @@
       mealSequenceEditing = !mealSequenceEditing;
       renderMealPage('meal');
     });
-    $('contentPage').querySelector('[data-meal-save-sequence]')?.addEventListener('click', async event => {
+    $('contentPage').querySelector('[data-meal-save-sequence]')?.addEventListener('click', event => {
       const button = event.currentTarget;
       if (!mealSequenceEditing || button.disabled) return;
-      button.disabled = true;
-      try {
-        await mealApi('/flow/sequence', { method: 'PUT', body: JSON.stringify({ sequence: (mealSequenceDraft || mealFlow.sequence).map(member => Number(member.id)) }) });
-        mealSequenceEditing = false;
-        mealSequenceDraft = null;
-        invalidateMealCache();
-        await loadMealFlow();
-        toast('Meal and Bazaar sequence saved.');
-        await renderMealPage('meal');
-      }
-      catch (error) { toast(error.message); }
+      const nextSeq = (mealSequenceDraft || mealFlow.sequence).map(member => ({ ...member }));
+      if (!nextSeq.length) { toast('Choose at least one current member.'); return; }
+      const prev = {
+        sequence: mealFlow.sequence,
+        turnIndex: mealFlow.turnIndex,
+        phase: mealFlow.phase,
+        mealSlots: mealFlow.mealSlots,
+        ownerId: mealFlow.ownerId,
+        handoverById: mealFlow.handoverById,
+        handoverToId: mealFlow.handoverToId,
+      };
+      mealSequenceEditing = false;
+      mealFlow.sequence = nextSeq;
+      mealFlow.turnIndex = 0;
+      mealFlow.phase = 'meal';
+      mealFlow.mealSlots = [];
+      mealFlow.ownerId = null;
+      mealFlow.handoverById = null;
+      mealFlow.handoverToId = null;
+      mealSequenceDraft = nextSeq.map(member => ({ ...member }));
+      mealLoadedAt = Date.now();
+      toast('Meal and Bazaar sequence saved.');
+      renderMealPage('meal');
+      mealApi('/flow/sequence', { method: 'PUT', body: JSON.stringify({ sequence: nextSeq.map(member => Number(member.id)) }) })
+        .catch(error => {
+          Object.assign(mealFlow, prev);
+          mealSequenceDraft = (prev.sequence || []).map(member => ({ ...member }));
+          invalidateMealCache();
+          toast(error.message);
+          renderMealPage('meal');
+        });
     });
     $('contentPage').querySelectorAll('[data-seq-member]').forEach(button => button.addEventListener('click', () => {
       if (!mealSequenceEditing) return;
@@ -999,28 +1066,72 @@
       mealSequenceDraft = draft;
       renderMealPage('meal');
     }));
-    $('contentPage').querySelector('[data-meal-accept]')?.addEventListener('click', async () => {
-      try { await mealApi('/flow/accept', { method: 'POST' }); invalidateMealCache(); renderMealPage('your-bazaar'); toast('Bazaar accepted. It is now your turn.'); }
-      catch (error) { toast(error.message); }
+    $('contentPage').querySelector('[data-meal-accept]')?.addEventListener('click', () => {
+      const prev = { ownerId: mealFlow.ownerId, handoverById: mealFlow.handoverById, handoverToId: mealFlow.handoverToId };
+      mealFlow.ownerId = me;
+      mealFlow.handoverById = null;
+      mealFlow.handoverToId = null;
+      mealLoadedAt = Date.now();
+      toast('Bazaar accepted. It is now your turn.');
+      renderMealPage('your-bazaar');
+      mealApi('/flow/accept', { method: 'POST' }).catch(error => {
+        Object.assign(mealFlow, prev);
+        invalidateMealCache();
+        toast(error.message);
+        renderMealPage('bazaar');
+      });
     });
-    $('contentPage').querySelector('[data-bazaar-add]')?.addEventListener('click', async () => {
+    $('contentPage').querySelector('[data-bazaar-add]')?.addEventListener('click', () => {
       const name = $('bazaarName').value.trim(); const amount = Number($('bazaarAmount').value); const price = Number($('bazaarPrice').value);
+      const unit = $('bazaarUnit').value;
+      if (!name || !(amount > 0) || Number.isNaN(price) || price < 0) {
+        toast('Enter item name, quantity and price.');
+        return;
+      }
       const itemId = bazaarEditingItemId;
       const path = itemId ? `/${mealDateKey()}/bazaar/items/${encodeURIComponent(itemId)}` : `/${mealDateKey()}/bazaar/items`;
-      try {
-        const result = await mealApi(path, { method: itemId ? 'PATCH' : 'POST', body: JSON.stringify({ name, amount, price, unit: $('bazaarUnit').value }) });
-        bazaarEditingItemId = null; mealDayState = result.mealDay; mealLoadedAt = Date.now(); renderMealPage('bazaar-add');
-      }
-      catch (error) { toast(error.message); }
+      const prevItems = [...(mealDayState?.bazaar?.items || [])];
+      const tempId = itemId || `pending-${Date.now()}`;
+      const nextItems = itemId
+        ? prevItems.map(item => String(item.id) === String(itemId) ? { ...item, name, amount, price, unit } : item)
+        : [...prevItems, { id: tempId, name, amount, price, unit }];
+      bazaarEditingItemId = null;
+      mealDayState = { ...(mealDayState || {}), bazaar: { ...(mealDayState?.bazaar || {}), items: nextItems } };
+      mealLoadedAt = Date.now();
+      renderMealPage('bazaar-add');
+      mealApi(path, { method: itemId ? 'PATCH' : 'POST', body: JSON.stringify({ name, amount, price, unit }) })
+        .then(result => {
+          mealDayState = result.mealDay;
+          mealLoadedAt = Date.now();
+          if ($('contentPage')?.querySelector('.meal-system-page') && mealView === 'bazaar-add') renderMealPage('bazaar-add');
+        })
+        .catch(error => {
+          mealDayState = { ...(mealDayState || {}), bazaar: { ...(mealDayState?.bazaar || {}), items: prevItems } };
+          invalidateMealCache();
+          toast(error.message);
+          renderMealPage('bazaar-add');
+        });
     });
     $('contentPage').querySelectorAll('[data-bazaar-edit]').forEach(button => button.addEventListener('click', () => {
       bazaarEditingItemId = button.dataset.bazaarEdit;
       renderMealPage('bazaar-add');
     }));
-    $('contentPage').querySelectorAll('[data-bazaar-delete]').forEach(button => button.addEventListener('click', async () => {
+    $('contentPage').querySelectorAll('[data-bazaar-delete]').forEach(button => button.addEventListener('click', () => {
       if (!window.confirm('Delete this Bazaar item?')) return;
-      try { const result = await mealApi(`/${mealDateKey()}/bazaar/items/${encodeURIComponent(button.dataset.bazaarDelete)}`, { method: 'DELETE' }); if (String(bazaarEditingItemId) === String(button.dataset.bazaarDelete)) bazaarEditingItemId = null; mealDayState = result.mealDay; mealLoadedAt = Date.now(); renderMealPage('bazaar-add'); }
-      catch (error) { toast(error.message); }
+      const deleteId = button.dataset.bazaarDelete;
+      const prevItems = [...(mealDayState?.bazaar?.items || [])];
+      if (String(bazaarEditingItemId) === String(deleteId)) bazaarEditingItemId = null;
+      mealDayState = { ...(mealDayState || {}), bazaar: { ...(mealDayState?.bazaar || {}), items: prevItems.filter(item => String(item.id) !== String(deleteId)) } };
+      mealLoadedAt = Date.now();
+      renderMealPage('bazaar-add');
+      mealApi(`/${mealDateKey()}/bazaar/items/${encodeURIComponent(deleteId)}`, { method: 'DELETE' })
+        .then(result => { mealDayState = result.mealDay; mealLoadedAt = Date.now(); })
+        .catch(error => {
+          mealDayState = { ...(mealDayState || {}), bazaar: { ...(mealDayState?.bazaar || {}), items: prevItems } };
+          invalidateMealCache();
+          toast(error.message);
+          renderMealPage('bazaar-add');
+        });
     }));
     $('contentPage').querySelector('[data-bazaar-edit-list]')?.addEventListener('click', () => {
       bazaarListEditing = !bazaarListEditing;
@@ -1083,23 +1194,21 @@
         if (mealView === 'bazaar-history') renderMealPage('bazaar-add');
       });
     });
-    $('contentPage').querySelector('[data-bazaar-handover]')?.addEventListener('click', async event => {
-      const button = event.currentTarget;
-      button.disabled = true;
-      button.textContent = 'Preparing...';
-      try {
-        await mealApi('/flow/handover/start', { method: 'POST' });
-        invalidateMealCache();
-        await loadMealFlow();
-        toast('Choose a member to receive the Bazaar.');
-      } catch (error) {
-        toast(error.message);
-        button.disabled = false;
-        button.textContent = 'Bazaar Handover';
-        return;
-      }
+    $('contentPage').querySelector('[data-bazaar-handover]')?.addEventListener('click', () => {
+      const prevBy = mealFlow.handoverById;
+      const prevTo = mealFlow.handoverToId;
+      mealFlow.handoverById = me;
+      mealFlow.handoverToId = null;
+      mealLoadedAt = Date.now();
       activePageRoute = 'delegation';
+      toast('Choose a member to receive the Bazaar.');
       renderHandoverTasks('delegation', mealFlow);
+      mealApi('/flow/handover/start', { method: 'POST' }).catch(error => {
+        mealFlow.handoverById = prevBy;
+        mealFlow.handoverToId = prevTo;
+        invalidateMealCache();
+        toast(error.message);
+      });
     });
   }
 
