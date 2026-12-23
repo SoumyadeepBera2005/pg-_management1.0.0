@@ -255,7 +255,10 @@
     pageShell(title, isDelegation ? 'Choose a member for the next turn and hand over the task.' : 'Accept a handed over task to make it your turn.',
       `<div class="bs">${cards || `<div class="bs-card"><div class="empty-note">${empty}</div></div>`}</div>`);
     $('contentPage').classList.add('bsw');
-    (initialMealFlow ? Promise.resolve(initialMealFlow) : mealApi('/flow')).then(flow => {
+    (initialMealFlow ? Promise.resolve(initialMealFlow) : mealFlow && Date.now() - mealLoadedAt < 60000 ? Promise.resolve(mealFlow) : mealApi('/flow')).then(flow => {
+      mealFlow = flow;
+      mealLoadedAt = Date.now();
+      if (!mealDayState) mealApi(`/?date=${mealDateKey()}`).then(r => { mealDayState = r.mealDay; }).catch(() => {});
       const me = Number(flow.members.find(member => member.name === currentUser.name)?.id || 0);
       const assigned = flow.phase === 'bazaar' && Number(flow.ownerId) === me && Number(flow.handoverById) === me;
       const waiting = flow.phase === 'bazaar' && Number(flow.handoverToId) === me;
