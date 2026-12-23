@@ -104,6 +104,9 @@ router.post('/flow/handover/start', requireAuth, async (req, res, next) => {
     if (state.phase !== 'bazaar' || Number(state.bazaar_owner_id) !== Number(req.auth.memberId)) {
       await conn.rollback(); return res.status(403).json({ error: 'This bazaar is not assigned to you.' });
     }
+    if (Number(state.handover_by_member_id) === Number(req.auth.memberId) && !state.handover_to_member_id) {
+      await conn.commit(); return res.json({ ok: true });
+    }
     if (state.handover_by_member_id || state.handover_to_member_id) {
       await conn.rollback(); return res.status(409).json({ error: 'This bazaar handover has already started.' });
     }

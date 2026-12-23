@@ -253,7 +253,7 @@
     const title = isDelegation ? 'My Delegation' : 'My Undertaking';
     const empty = isDelegation ? 'You have no tasks waiting to be handed over.' : 'You have no task handovers to accept.';
     pageShell(title, isDelegation ? 'Choose a member for the next turn and hand over the task.' : 'Accept a handed over task to make it your turn.',
-      cards || `<div class="bs-card"><div class="empty-note">${empty}</div></div>`);
+      `<div class="bs">${cards || `<div class="bs-card"><div class="empty-note">${empty}</div></div>`}</div>`);
     $('contentPage').classList.add('bsw');
     (initialMealFlow ? Promise.resolve(initialMealFlow) : mealApi('/flow')).then(flow => {
       const me = Number(flow.members.find(member => member.name === currentUser.name)?.id || 0);
@@ -264,6 +264,7 @@
       visibleMealHandoverSignature = JSON.stringify([flow.phase, flow.ownerId, flow.handoverById, flow.handoverToId]);
       panel.querySelector('[data-bazaar-handover-card]')?.remove();
       if (isDelegation ? !assigned : !waiting) return;
+      panel.querySelector('.empty-note')?.closest('.bs-card')?.remove();
       if (isDelegation) {
         const ownerIndex = flow.sequence.findIndex(member => Number(member.id) === me);
         const nextMember = flow.sequence[(ownerIndex + 1) % Math.max(1, flow.sequence.length)];
