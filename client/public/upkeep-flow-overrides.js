@@ -217,14 +217,18 @@
   let visibleMealHandoverSignature = '';
   let mealHandoverRefreshBusy = false;
   let mealMutationInFlight = 0;
+  let mealFlowEpoch = 0;
   async function refreshVisibleMealHandover() {
     const isVisible = () => $('contentPage')?.style.display !== 'none' && $('homePage')?.style.display === 'none';
     const heading = isVisible() ? $('contentPage')?.querySelector('h1')?.textContent : '';
     if (mealHandoverRefreshBusy || mealMutationInFlight > 0 || !apiToken() || !['My Delegation', 'My Undertaking'].includes(heading)) return;
     mealHandoverRefreshBusy = true;
+    const startEpoch = mealFlowEpoch;
     try {
       const flow = await mealApi('/flow');
-      if (!isVisible()) return;
+      if (!isVisible() || startEpoch !== mealFlowEpoch || mealMutationInFlight > 0) return;
+      mealFlow = flow;
+      mealLoadedAt = Date.now();
       const signature = JSON.stringify([flow.phase, flow.ownerId, flow.handoverById, flow.handoverToId]);
       if (visibleMealHandoverSignature && signature !== visibleMealHandoverSignature) {
         visibleMealHandoverSignature = signature;
@@ -260,8 +264,9 @@
     $('contentPage').classList.add('bsw');
     const useCachedFlow = initialMealFlow || mealFlow;
     if (!initialMealFlow && mealFlow && mealMutationInFlight === 0) {
+      const startEpoch = mealFlowEpoch;
       mealApi('/flow').then(fresh => {
-        if (mealMutationInFlight > 0) return;
+        if (startEpoch !== mealFlowEpoch || mealMutationInFlight > 0) return;
         mealFlow = fresh;
         mealLoadedAt = Date.now();
         const visible = $('contentPage')?.style.display !== 'none' && $('homePage')?.style.display === 'none';
@@ -302,6 +307,7 @@
           flow.handoverToId = target.id;
           if (mealFlow) mealFlow.handoverToId = target.id;
           mealLoadedAt = Date.now();
+          mealFlowEpoch++;
           toast('Bazaar sent to My Undertaking.');
           renderHandoverTasks('delegation', flow);
           mealMutationInFlight++;
@@ -325,6 +331,7 @@
           flow.handoverToId = null;
           if (mealFlow) Object.assign(mealFlow, { ownerId: me, handoverById: null, handoverToId: null });
           mealLoadedAt = Date.now();
+          mealFlowEpoch++;
           toast('Bazaar accepted. It is now your turn.');
           renderMealPage('your-bazaar');
           mealMutationInFlight++;
@@ -348,8 +355,9 @@
       fetch(apiUrl('/api/members'), { headers }),
     ]);
     if (selectedType === 'MESS' && mealMutationInFlight === 0) {
+      const startEpoch = mealFlowEpoch;
       mealApi('/flow').then(flow => {
-        if (mealMutationInFlight > 0) return;
+        if (startEpoch !== mealFlowEpoch || mealMutationInFlight > 0) return;
         const prevSig = mealFlow ? JSON.stringify([mealFlow.phase, mealFlow.ownerId, mealFlow.handoverById, mealFlow.handoverToId]) : '';
         const nextSig = JSON.stringify([flow.phase, flow.ownerId, flow.handoverById, flow.handoverToId]);
         mealFlow = flow;
@@ -1305,6 +1313,7 @@
       mealFlow.handoverById = me;
       mealFlow.handoverToId = null;
       mealLoadedAt = Date.now();
+      mealFlowEpoch++;
       activePageRoute = 'delegation';
       toast('Choose a member to receive the Bazaar.');
       renderHandoverTasks('delegation', mealFlow);
