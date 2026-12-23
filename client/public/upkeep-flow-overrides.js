@@ -259,8 +259,9 @@
       `<div class="bs">${cards || `<div class="bs-card"><div class="empty-note">${empty}</div></div>`}</div>`);
     $('contentPage').classList.add('bsw');
     const useCachedFlow = initialMealFlow || mealFlow;
-    if (!initialMealFlow && mealFlow && Date.now() - mealLoadedAt >= 60000 && mealMutationInFlight === 0) {
+    if (!initialMealFlow && mealFlow && mealMutationInFlight === 0) {
       mealApi('/flow').then(fresh => {
+        if (mealMutationInFlight > 0) return;
         mealFlow = fresh;
         mealLoadedAt = Date.now();
         const visible = $('contentPage')?.style.display !== 'none' && $('homePage')?.style.display === 'none';
@@ -346,8 +347,20 @@
       fetch(apiUrl('/api/chores'), { headers }),
       fetch(apiUrl('/api/members'), { headers }),
     ]);
-    if (!mealFlow && selectedType === 'MESS') {
-      mealApi('/flow').then(flow => { mealFlow = flow; mealLoadedAt = Date.now(); }).catch(() => {});
+    if (selectedType === 'MESS' && mealMutationInFlight === 0) {
+      mealApi('/flow').then(flow => {
+        if (mealMutationInFlight > 0) return;
+        const prevSig = mealFlow ? JSON.stringify([mealFlow.phase, mealFlow.ownerId, mealFlow.handoverById, mealFlow.handoverToId]) : '';
+        const nextSig = JSON.stringify([flow.phase, flow.ownerId, flow.handoverById, flow.handoverToId]);
+        mealFlow = flow;
+        mealLoadedAt = Date.now();
+        if (prevSig && prevSig !== nextSig) {
+          const visible = $('contentPage')?.style.display !== 'none' && $('homePage')?.style.display === 'none';
+          const h = visible ? $('contentPage')?.querySelector('h1')?.textContent : '';
+          if (h === 'My Delegation') renderHandoverTasks('delegation', flow);
+          else if (h === 'My Undertaking') renderHandoverTasks('undertaking', flow);
+        }
+      }).catch(() => {});
     }
     if (!billResponse.ok || !taskResponse.ok) return;
     const [billState, taskState, memberList] = await Promise.all([
@@ -410,6 +423,7 @@
     try {
       const response = await fetch(apiUrl('/api/chores'), { headers: { Authorization: `Bearer ${apiToken()}` } });
       const state = await response.json();
+      if ($('homePage')?.style.display !== 'none' || $('contentPage')?.style.display === 'none') return;
       if (!response.ok || !applyTasksState(state)) return;
       if (heading === 'Your Task') renderSharedList('mytasks');
       else if (heading === 'My Delegation') renderHandoverTasks('delegation');
@@ -830,7 +844,8 @@
     });
     if (rulesPageTab === 'view' && !rulesPageLoaded) {
       loadRulesPageItems().then(() => {
-        if (rulesPageTab === 'view' && $('contentPage')?.querySelector('h1')?.textContent === 'Rule Inform') renderRulesPage('view');
+        const visible = $('contentPage')?.style.display !== 'none' && $('homePage')?.style.display === 'none';
+        if (visible && rulesPageTab === 'view' && $('contentPage')?.querySelector('h1')?.textContent === 'Rule Inform') renderRulesPage('view');
       }).catch(error => toast(error.message));
     }
   }
@@ -969,7 +984,8 @@
       try { await loadMealFlow(); } catch (error) { toast(error.message); return; }
     } else if (Date.now() - mealLoadedAt >= 60000 && !mealLoadPromise) {
       loadMealFlow().then(() => {
-        if ($('contentPage')?.querySelector('.meal-system-page')) renderMealPage(mealView);
+        const visible = $('contentPage')?.style.display !== 'none' && $('homePage')?.style.display === 'none';
+        if (visible && $('contentPage')?.querySelector('.meal-system-page')) renderMealPage(mealView);
       }).catch(error => console.warn('Could not refresh Meal System:', error));
     }
     if (!Array.isArray(mealSequenceDraft) || !mealSequenceDraft.length) {
