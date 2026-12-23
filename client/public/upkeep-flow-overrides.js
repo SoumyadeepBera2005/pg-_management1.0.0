@@ -845,14 +845,16 @@
     })().finally(() => { reportsRequest = null; });
     return reportsRequest;
   }
+  let expandedReportId = null;
   function renderReportPage(tab = 'add') {
     reportTab = tab;
     const members = communityMembers().filter(member => member.phone !== currentUser.phone);
     const reportCards = reportsOnMe.map(report => {
+      const expanded = String(expandedReportId) === String(report.id);
       const date = new Date(Number(report.createdAt)).toLocaleString('en-IN', {
         day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
       });
-      return `<article class="bs-card"><div class="bs-more" style="border:0;padding:14px 16px;overflow-wrap:anywhere"><b>${escapeHtml(report.subject)}</b><p>${escapeHtml(report.reason)}</p><small>Reported by ${escapeHtml(report.reporterName)}<br>${date}</small></div></article>`;
+      return `<article class="bs-card"><button type="button" class="bs-row" data-report-toggle="${attr(String(report.id))}" aria-expanded="${expanded}"><span><b>${escapeHtml(report.subject)}</b></span><b class="meal-history-chevron">${expanded ? '-' : '+'}</b></button>${expanded ? `<div class="bs-more" style="overflow-wrap:anywhere"><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0">${escapeHtml(report.reason)}</p><small>Reported by ${escapeHtml(report.reporterName)}<br>${date}</small></div>` : ''}</article>`;
     }).join('');
     const memberChips = members.map(member => `<button type="button" data-report-member="${attr(member.phone)}" class="${reportDraft.targetPhone === member.phone ? 'on' : ''}">${escapeHtml(member.name)}</button>`).join('');
     const body = reportTab === 'mine'
@@ -862,6 +864,11 @@
     $('contentPage').classList.add('bsw');
     $('contentPage').querySelectorAll('[data-report-tab]').forEach(button => button.addEventListener('click', () => {
       renderReportPage(button.dataset.reportTab);
+    }));
+    $('contentPage').querySelectorAll('[data-report-toggle]').forEach(button => button.addEventListener('click', () => {
+      const id = button.dataset.reportToggle;
+      expandedReportId = String(expandedReportId) === String(id) ? null : id;
+      renderReportPage('mine');
     }));
     $('contentPage').querySelectorAll('[data-report-member]').forEach(button => button.addEventListener('click', () => {
       reportDraft.targetPhone = button.dataset.reportMember;
