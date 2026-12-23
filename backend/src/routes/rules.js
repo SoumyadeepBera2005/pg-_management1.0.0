@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import pool from '../config/db.js';
 import { requireAdmin, requireAuth } from '../middleware/auth.js';
-import { hydrateRoom } from '../utils/roomState.js';
+import { addNotification, hydrateRoom } from '../utils/roomState.js';
 
 const router = Router();
 
@@ -37,6 +37,7 @@ router.post('/', requireAuth, requireAdmin, async (req, res, next) => {
       'INSERT INTO rules (room_id, rule_title, rule_text, sort_order) VALUES (?, ?, ?, ?)',
       [req.auth.roomId, title, details, sortOrder]
     );
+    await addNotification(conn, req.auth.roomId, `New rule: ${title}`);
     const state = await hydrateRoom(conn, req.auth.roomId);
     return res.status(201).json(state);
   } catch (err) {
@@ -62,6 +63,7 @@ router.patch('/:id', requireAuth, requireAdmin, async (req, res, next) => {
       ruleId,
       req.auth.roomId,
     ]);
+    await addNotification(conn, req.auth.roomId, `Rule updated: ${title}`);
     const state = await hydrateRoom(conn, req.auth.roomId);
     return res.json(state);
   } catch (err) {

@@ -716,6 +716,7 @@
   let rulesPageTab = 'add';
   let rulesPageItems = [];
   let editingRuleId = null;
+  let expandedRuleId = null;
   let rulesPageLoaded = false;
   let rulesPageRequest = null;
   async function loadRulesPageItems() {
@@ -734,10 +735,11 @@
     rulesPageTab = isAdmin ? tab : 'view';
     const list = rulesPageItems.map((rule, index) => {
       const editing = String(editingRuleId) === String(rule.id);
-      const content = editing
-        ? `<div class="field"><label for="editRuleTitle">Rule title</label><input id="editRuleTitle" maxlength="160" value="${attr(rule.title || '')}"></div><div class="field"><label for="editRuleDetails">Rule details</label><textarea id="editRuleDetails" maxlength="5000">${escapeHtml(rule.details || '')}</textarea></div><div class="save-row"><button type="button" class="secondary" data-rule-cancel>Cancel</button><button type="button" class="save-btn" data-rule-save="${attr(String(rule.id))}">Save</button></div>`
-        : `<b><span class="rule-number">${index + 1}.</span> ${escapeHtml(rule.title || 'Rule')}</b><p style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(rule.details || '')}</p>${isAdmin ? `<div class="save-row"><button type="button" class="secondary" data-rule-edit="${attr(String(rule.id))}">Edit</button><button type="button" class="secondary" data-rule-delete="${attr(String(rule.id))}">Delete</button></div>` : ''}`;
-      return `<article class="bs-card"><div class="bs-more" style="border:0;padding:14px 16px;overflow-wrap:anywhere">${content}</div></article>`;
+      const expanded = editing || String(expandedRuleId) === String(rule.id);
+      if (editing) {
+        return `<article class="bs-card"><div class="bs-more" style="border:0;padding:14px 16px;overflow-wrap:anywhere"><div class="field"><label for="editRuleTitle">Rule title</label><input id="editRuleTitle" maxlength="160" value="${attr(rule.title || '')}"></div><div class="field"><label for="editRuleDetails">Rule details</label><textarea id="editRuleDetails" maxlength="5000">${escapeHtml(rule.details || '')}</textarea></div><div class="save-row"><button type="button" class="secondary" data-rule-cancel>Cancel</button><button type="button" class="save-btn" data-rule-save="${attr(String(rule.id))}">Save</button></div></div></article>`;
+      }
+      return `<article class="bs-card"><button type="button" class="bs-row" data-rule-toggle="${attr(String(rule.id))}" aria-expanded="${expanded}"><span><b><span class="rule-number">${index + 1}.</span> ${escapeHtml(rule.title || 'Rule')}</b></span><b class="meal-history-chevron">${expanded ? '-' : '+'}</b></button>${expanded ? `<div class="bs-more" style="overflow-wrap:anywhere"><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0">${escapeHtml(rule.details || '')}</p>${isAdmin ? `<div class="save-row"><button type="button" class="secondary" data-rule-edit="${attr(String(rule.id))}">Edit</button><button type="button" class="secondary" data-rule-delete="${attr(String(rule.id))}">Delete</button></div>` : ''}</div>` : ''}</article>`;
     }).join('');
     const body = rulesPageTab === 'add' && isAdmin
       ? `<div class="field"><label for="ruleTitle">Rule title</label><input id="ruleTitle" maxlength="160"></div><div class="field"><label for="ruleDetails">Rule details</label><textarea id="ruleDetails" maxlength="5000"></textarea></div><button class="primary" id="submitRule">Add rule</button>`
@@ -748,6 +750,11 @@
     pageShell('Rule Inform', '', `<div class="bs">${tabs}${body}</div>`);
     $('contentPage').classList.add('bsw');
     $('contentPage').querySelectorAll('[data-rule-tab]').forEach(button => button.addEventListener('click', () => renderRulesPage(button.dataset.ruleTab)));
+    $('contentPage').querySelectorAll('[data-rule-toggle]').forEach(button => button.addEventListener('click', () => {
+      const id = button.dataset.ruleToggle;
+      expandedRuleId = String(expandedRuleId) === String(id) ? null : id;
+      renderRulesPage('view');
+    }));
     $('contentPage').querySelectorAll('[data-rule-edit]').forEach(button => button.addEventListener('click', () => {
       editingRuleId = button.dataset.ruleEdit;
       renderRulesPage('view');
