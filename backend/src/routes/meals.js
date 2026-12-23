@@ -48,22 +48,22 @@ router.put('/flow/sequence', requireAuth, async (req, res, next) => {
     const conn = await pool.getConnection();
     try {
       await ensureMealFlow(conn, req.auth.roomId);
-      const [[flow]] = await conn.query('SELECT sequence_json, turn_index FROM meal_flow_state WHERE room_id = ? FOR UPDATE', [req.auth.roomId]);
-      const oldSequence = typeof flow.sequence_json === 'object' ? flow.sequence_json : JSON.parse(flow.sequence_json);
-      const oldTurnId = Number(oldSequence[Number(flow.turn_index) % Math.max(1, oldSequence.length)]?.id);
-      const nextTurnIndex = sequence.includes(oldTurnId) ? sequence.indexOf(oldTurnId) : 0;
       const namesById = new Map(members.map(m => [Number(m.id), '']));
       const [nameRows] = await conn.query('SELECT id, name FROM members WHERE room_id = ?', [req.auth.roomId]);
       nameRows.forEach(m => namesById.set(Number(m.id), m.name));
       const names = sequence.map(id => ({ id, name: namesById.get(id) }));
-      await conn.query(`UPDATE meal_flow_state SET sequence_json = ?, turn_index = ?,
-        phase = IF(? = 1 AND phase = 'bazaar', 'meal', phase),
-        meal_slots_json = IF(? = 1, JSON_ARRAY(), meal_slots_json),
-        bazaar_owner_id = IF(? = 1, NULL, bazaar_owner_id),
-        handover_by_member_id = IF(? = 1, NULL, handover_by_member_id),
-        handover_to_member_id = IF(? = 1, NULL, handover_to_member_id)
-        WHERE room_id = ?`, [JSON.stringify(names), nextTurnIndex, sequence.includes(oldTurnId) ? 0 : 1, sequence.includes(oldTurnId) ? 0 : 1,
-        sequence.includes(oldTurnId) ? 0 : 1, sequence.includes(oldTurnId) ? 0 : 1, sequence.includes(oldTurnId) ? 0 : 1, req.auth.roomId]);
+      await conn.query(
+        `UPDATE meal_flow_state
+         SET sequence_json = ?,
+             turn_index = 0,
+             phase = 'meal',
+             meal_slots_json = JSON_ARRAY(),
+             bazaar_owner_id = NULL,
+             handover_by_member_id = NULL,
+             handover_to_member_id = NULL
+         WHERE room_id = ?`,
+        [JSON.stringify(names), req.auth.roomId]
+      );
       res.json({ ok: true });
     } finally { conn.release(); }
   } catch (err) { next(err); }

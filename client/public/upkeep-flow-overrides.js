@@ -909,10 +909,13 @@
     const mealTabs = `<div class="bs-tabs meal-options-tabs meal-options-meal-tabs"><button data-meal-view="meal" class="${mealView === 'meal' ? 'on' : ''}">Meal System Sequence</button><button data-meal-view="meal-add" class="${mealView === 'meal-add' ? 'on' : ''}">Add Today Meal</button><button data-meal-view="meal-history" class="${mealView === 'meal-history' ? 'on' : ''}">Meal History</button></div>`;
     const bazaarTabs = `<div class="bs-tabs meal-options-tabs"><button data-meal-view="bazaar-add" class="${mealView === 'bazaar-add' || mealView === 'bazaar' ? 'on' : ''}">Add Today Bazaar List</button><button data-meal-view="bazaar-history" class="${mealView === 'bazaar-history' ? 'on' : ''}">Bazaar History</button></div>`;
     const orderedMembers = mealSequenceDraft?.length ? mealSequenceDraft : (mealFlow.sequence?.length ? mealFlow.sequence : mealFlow.members);
+    const activeTurnId = mealFlow.handoverToId || (mealFlow.phase === 'bazaar' ? ownerId : currentTurn?.id);
+    const activeTurnPos = mealSequenceEditing ? 0 : Math.max(0, orderedMembers.findIndex(m => Number(m.id) === Number(activeTurnId)));
+    const nextPos = orderedMembers.length > 1 ? (activeTurnPos + 1) % orderedMembers.length : -1;
     const sequenceRows = `<div class="bs-card"><div class="bs-more"><b>Meal and Bazaar sequence</b>${orderedMembers.map((member, index) => {
-      const isTurn = Number(member.id) === Number(mealFlow.handoverToId || (mealFlow.phase === 'bazaar' ? ownerId : currentTurn?.id));
-      const status = isTurn ? mealFlow.handoverToId ? 'Waiting to accept' : mealFlow.phase === 'bazaar' ? '' : 'Add meal now'
-        : Number(orderedMembers[(Number(mealFlow.turnIndex) + 1) % orderedMembers.length]?.id) === Number(member.id) ? 'Next' : '';
+      const isTurn = mealSequenceEditing ? index === 0 : Number(member.id) === Number(activeTurnId);
+      const status = isTurn ? (!mealSequenceEditing && mealFlow.handoverToId ? 'Waiting to accept' : !mealSequenceEditing && mealFlow.phase === 'bazaar' ? '' : 'Add meal now')
+        : (index === nextPos ? 'Next' : '');
       return `<div class="bs-line"><span>${index + 1}. ${escapeHtml(member.name)}</span><b>${status}</b></div>`;
     }).join('')}</div></div>${mealSequenceEditing ? `<label>Tap members in order to update the sequence</label><div class="bs-chips">${mealFlow.members.map(member => {
       const index = orderedMembers.findIndex(item => Number(item.id) === Number(member.id));
