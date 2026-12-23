@@ -51,6 +51,8 @@ export async function initDatabase() {
     }
     if (!existingOwnerDetailColumns.has('owner_address')) {
       await conn.query('ALTER TABLE rooms ADD COLUMN owner_address TEXT NULL AFTER owner_email');
+    } else {
+      await conn.query('ALTER TABLE rooms MODIFY COLUMN owner_address TEXT NULL');
     }
 
     const [billHistoryColumns] = await conn.query(

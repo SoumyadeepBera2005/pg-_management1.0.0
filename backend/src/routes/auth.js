@@ -14,8 +14,8 @@ router.post('/rooms', async (req, res, next) => {
     conn = await pool.getConnection();
     const token = await generateUniqueRoomToken(conn);
     await conn.query(
-      `INSERT INTO rooms (room_type, token, name, address, owner_setup_pending)
-       VALUES (?, ?, ?, '', TRUE)`,
+      `INSERT INTO rooms (room_type, token, name, owner_address, address, owner_setup_pending)
+       VALUES (?, ?, ?, '', '', TRUE)`,
       [roomType, token, roomName]
     );
     return res.status(201).json({ token, roomType });
