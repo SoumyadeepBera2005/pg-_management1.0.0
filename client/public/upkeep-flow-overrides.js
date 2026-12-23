@@ -258,7 +258,19 @@
     pageShell(title, isDelegation ? 'Choose a member for the next turn and hand over the task.' : 'Accept a handed over task to make it your turn.',
       `<div class="bs">${cards || `<div class="bs-card"><div class="empty-note">${empty}</div></div>`}</div>`);
     $('contentPage').classList.add('bsw');
-    (initialMealFlow ? Promise.resolve(initialMealFlow) : mealFlow && Date.now() - mealLoadedAt < 60000 ? Promise.resolve(mealFlow) : mealApi('/flow')).then(flow => {
+    const useCachedFlow = initialMealFlow || mealFlow;
+    if (!initialMealFlow && mealFlow && Date.now() - mealLoadedAt >= 60000 && mealMutationInFlight === 0) {
+      mealApi('/flow').then(fresh => {
+        mealFlow = fresh;
+        mealLoadedAt = Date.now();
+        const visible = $('contentPage')?.style.display !== 'none' && $('homePage')?.style.display === 'none';
+        if (visible && $('contentPage')?.querySelector('h1')?.textContent === (isDelegation ? 'My Delegation' : 'My Undertaking')) {
+          const sig = JSON.stringify([fresh.phase, fresh.ownerId, fresh.handoverById, fresh.handoverToId]);
+          if (sig !== visibleMealHandoverSignature) renderHandoverTasks(page, fresh);
+        }
+      }).catch(() => {});
+    }
+    (useCachedFlow ? Promise.resolve(useCachedFlow) : mealApi('/flow')).then(flow => {
       mealFlow = flow;
       mealLoadedAt = Date.now();
       if (!mealDayState) mealApi(`/?date=${mealDateKey()}`).then(r => { mealDayState = r.mealDay; }).catch(() => {});
@@ -334,6 +346,9 @@
       fetch(apiUrl('/api/chores'), { headers }),
       fetch(apiUrl('/api/members'), { headers }),
     ]);
+    if (!mealFlow && selectedType === 'MESS') {
+      mealApi('/flow').then(flow => { mealFlow = flow; mealLoadedAt = Date.now(); }).catch(() => {});
+    }
     if (!billResponse.ok || !taskResponse.ok) return;
     const [billState, taskState, memberList] = await Promise.all([
       billResponse.json(),

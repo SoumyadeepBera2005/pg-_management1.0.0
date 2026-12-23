@@ -25,10 +25,12 @@ router.get('/flow', requireAuth, async (req, res, next) => {
   try {
     conn = await pool.getConnection();
     await ensureMealFlow(conn, req.auth.roomId);
-    const [[state]] = await conn.query('SELECT * FROM meal_flow_state WHERE room_id = ?', [req.auth.roomId]);
-    const [members] = await conn.query('SELECT id, name FROM members WHERE room_id = ? ORDER BY schedule_order, id', [req.auth.roomId]);
-    const [mealRows] = await conn.query('SELECT id, member_name AS memberName, meal_slot AS slot, member_count AS count, menu, next_member_name AS nextMemberName, created_at AS createdAt FROM meal_entries WHERE room_id = ? ORDER BY created_at DESC, id DESC', [req.auth.roomId]);
-    const [bazaarRows] = await conn.query('SELECT id, member_name AS memberName, items_json AS items, total, next_member_name AS nextMemberName, completed_at AS completedAt FROM bazaar_history WHERE room_id = ? ORDER BY completed_at DESC, id DESC', [req.auth.roomId]);
+    const [[[state]], [members], [mealRows], [bazaarRows]] = await Promise.all([
+      pool.query('SELECT * FROM meal_flow_state WHERE room_id = ?', [req.auth.roomId]),
+      pool.query('SELECT id, name FROM members WHERE room_id = ? ORDER BY schedule_order, id', [req.auth.roomId]),
+      pool.query('SELECT id, member_name AS memberName, meal_slot AS slot, member_count AS count, menu, next_member_name AS nextMemberName, created_at AS createdAt FROM meal_entries WHERE room_id = ? ORDER BY created_at DESC, id DESC', [req.auth.roomId]),
+      pool.query('SELECT id, member_name AS memberName, items_json AS items, total, next_member_name AS nextMemberName, completed_at AS completedAt FROM bazaar_history WHERE room_id = ? ORDER BY completed_at DESC, id DESC', [req.auth.roomId]),
+    ]);
     const parse = value => typeof value === 'object' && value !== null ? value : JSON.parse(value || '[]');
     res.json({ sequence: parse(state.sequence_json), turnIndex: Number(state.turn_index), phase: state.phase,
       mealSlots: state.meal_slots_json ? parse(state.meal_slots_json) : [],
