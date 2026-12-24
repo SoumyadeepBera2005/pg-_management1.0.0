@@ -1521,6 +1521,12 @@
     }
     if ($('chatWindow') && $('chatWindow').style.display !== 'none') {
       $('chatWindow').style.display = 'none';
+      document.documentElement.classList.remove('chat-open');
+      if ($('contentPage')?.style.display !== 'none') {
+        handlingPopState = true;
+        navigateToBreadcrumbIndex(0);
+        queueMicrotask(() => { handlingPopState = false; });
+      }
       return;
     }
     const contentVisible = $('contentPage')?.style.display !== 'none' && $('homePage')?.style.display === 'none';
