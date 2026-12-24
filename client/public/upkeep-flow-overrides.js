@@ -788,7 +788,7 @@
   }
 
   let reportTab = 'add';
-  let reportDraft = { targetPhone: '', subject: '', reason: '' };
+  let reportDraft = { targetPhones: [], subject: '', reason: '' };
   let reportsOnMe = [];
   let reportsLoaded = false;
   let reportsRequest = null;
@@ -931,14 +931,21 @@
     const members = communityMembers().filter(member => member.phone !== currentUser.phone);
     const reportCards = reportsOnMe.map(report => {
       const expanded = String(expandedReportId) === String(report.id);
+      const isOutgoing = report.direction === 'outgoing';
+      const arrow = isOutgoing
+        ? '<span style="color:#087fa5;font-weight:900;margin-right:6px" title="Sent by you">&#8593;</span>'
+        : '<span style="color:#c43c35;font-weight:900;margin-right:6px" title="Reported to you">&#8595;</span>';
+      const metaText = isOutgoing
+        ? `Reported to ${escapeHtml(report.reportedName || '')}`
+        : `Reported by ${escapeHtml(report.reporterName || '')}`;
       const date = new Date(Number(report.createdAt)).toLocaleString('en-IN', {
         day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
       });
-      return `<article class="bs-card"><button type="button" class="bs-row" data-report-toggle="${attr(String(report.id))}" aria-expanded="${expanded}"><span><b>${escapeHtml(report.subject)}</b></span><b class="meal-history-chevron">${expanded ? '-' : '+'}</b></button>${expanded ? `<div class="bs-more" style="overflow-wrap:anywhere"><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0">${escapeHtml(report.reason)}</p><small>Reported by ${escapeHtml(report.reporterName)}<br>${date}</small></div>` : ''}</article>`;
+      return `<article class="bs-card"><button type="button" class="bs-row" data-report-toggle="${attr(String(report.id))}" aria-expanded="${expanded}"><span>${arrow}<b>${escapeHtml(report.subject)}</b></span><b class="meal-history-chevron">${expanded ? '-' : '+'}</b></button>${expanded ? `<div class="bs-more" style="overflow-wrap:anywhere"><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0">${escapeHtml(report.reason)}</p><small>${metaText}<br>${date}</small></div>` : ''}</article>`;
     }).join('');
-    const memberChips = members.map(member => `<button type="button" data-report-member="${attr(member.phone)}" class="${reportDraft.targetPhone === member.phone ? 'on' : ''}">${escapeHtml(member.name)}</button>`).join('');
+    const memberChips = members.map(member => `<button type="button" data-report-member="${attr(member.phone)}" class="${reportDraft.targetPhones.includes(member.phone) ? 'on' : ''}">${escapeHtml(member.name)}</button>`).join('');
     const body = reportTab === 'mine'
-      ? reportsLoaded ? reportCards || '<div class="empty-note">No one has reported you.</div>' : '<div class="empty-note">Loading reports...</div>'
+      ? reportsLoaded ? reportCards || '<div class="empty-note">No reports yet.</div>' : '<div class="empty-note">Loading reports...</div>'
       : `<label>Who do you want to report?</label><div class="bs-chips">${memberChips || '<small>No other members have joined yet.</small>'}</div><div class="field"><label for="reportSubject">Subject</label><input id="reportSubject" maxlength="160" value="${attr(reportDraft.subject)}"></div><div class="field"><label for="reportReason">Reason</label><textarea id="reportReason" maxlength="2000">${escapeHtml(reportDraft.reason)}</textarea></div><button class="primary" id="submitMemberReport" ${members.length ? '' : 'disabled'}>Submit report</button>`;
     pageShell('Report', '', `<div class="bs"><div class="bs-tabs" style="grid-template-columns:1fr 1fr"><button type="button" data-report-tab="mine" class="${reportTab === 'mine' ? 'on' : ''}">Reports on me</button><button type="button" data-report-tab="add" class="${reportTab === 'add' ? 'on' : ''}">Report a member</button></div>${body}</div>`);
     $('contentPage').classList.add('bsw');
@@ -951,7 +958,12 @@
       renderReportPage('mine');
     }));
     $('contentPage').querySelectorAll('[data-report-member]').forEach(button => button.addEventListener('click', () => {
-      reportDraft.targetPhone = button.dataset.reportMember;
+      const phone = button.dataset.reportMember;
+      if (reportDraft.targetPhones.includes(phone)) {
+        reportDraft.targetPhones = reportDraft.targetPhones.filter(item => item !== phone);
+      } else {
+        reportDraft.targetPhones = [...reportDraft.targetPhones, phone];
+      }
       renderReportPage('add');
     }));
     const subjectInput = $('reportSubject');
@@ -960,10 +972,10 @@
     if (reasonInput) reasonInput.oninput = () => { reportDraft.reason = reasonInput.value; };
     $('submitMemberReport')?.addEventListener('click', async buttonEvent => {
       const button = buttonEvent.currentTarget;
-      const target = communityMembers().find(member => member.phone === reportDraft.targetPhone);
+      const targets = communityMembers().filter(member => reportDraft.targetPhones.includes(member.phone));
       reportDraft.subject = subjectInput?.value.trim() || '';
       reportDraft.reason = reasonInput?.value.trim() || '';
-      if (!target) return toast('Select a member.');
+      if (!targets.length) return toast('Select at least one member.');
       if (!reportDraft.subject) return toast('Enter the subject.');
       if (!reportDraft.reason) return toast('Enter the reason.');
       button.disabled = true;
@@ -971,11 +983,12 @@
       try {
         const response = await fetch(apiUrl('/api/reports'), {
           method: 'POST', headers: apiHeaders(),
-          body: JSON.stringify({ reportedMemberName: target.name, subject: reportDraft.subject, reason: reportDraft.reason }),
+          body: JSON.stringify({ reportedMemberNames: targets.map(t => t.name), subject: reportDraft.subject, reason: reportDraft.reason }),
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Could not submit this report.');
-        reportDraft = { targetPhone: '', subject: '', reason: '' };
+        reportDraft = { targetPhones: [], subject: '', reason: '' };
+        reportsLoaded = false;
         renderReportPage('add');
         toast('Report submitted.');
       } catch (error) {
@@ -1478,7 +1491,7 @@
   let breadcrumbRenderQueued = false;
   let handlingPopState = false;
   let ignorePopState = false;
-  let pushedHistoryCount = 0;
+  let hasBackGuard = false;
   let lastPushedSignature = '';
   const hostWindow = (() => {
     try {
@@ -1488,19 +1501,19 @@
     }
   })();
 
-  function pushHostHistory(stateObj) {
+  function ensureBackGuard() {
+    if (hasBackGuard) return;
     try {
-      hostWindow.history.pushState(stateObj, '');
-      pushedHistoryCount++;
+      hostWindow.history.pushState({ upkeepGuard: true }, '');
+      hasBackGuard = true;
     } catch { /* ignore */ }
   }
 
   function resetHistoryToHome() {
-    if (!handlingPopState && pushedHistoryCount > 0) {
-      const steps = pushedHistoryCount;
-      pushedHistoryCount = 0;
+    if (!handlingPopState && hasBackGuard) {
+      hasBackGuard = false;
       ignorePopState = true;
-      try { hostWindow.history.go(-steps); } catch { ignorePopState = false; }
+      try { hostWindow.history.back(); } catch { ignorePopState = false; }
     }
   }
 
@@ -1528,7 +1541,7 @@
 
   $('chatBubble')?.addEventListener('click', () => {
     if ($('chatWindow') && $('chatWindow').style.display !== 'none') {
-      pushHostHistory({ upkeepChat: true });
+      ensureBackGuard();
     }
   });
 
@@ -1537,15 +1550,17 @@
       ignorePopState = false;
       return;
     }
-    if (pushedHistoryCount > 0) pushedHistoryCount--;
+    hasBackGuard = false;
     if ($('appScreen')?.style.display === 'none') return;
     const openOverlay = document.querySelector('.overlay.open');
     if (openOverlay) {
       openOverlay.classList.remove('open');
+      if ($('contentPage')?.style.display !== 'none') ensureBackGuard();
       return;
     }
     if ($('sidebar')?.classList.contains('open')) {
       closeDrawer();
+      if ($('contentPage')?.style.display !== 'none') ensureBackGuard();
       return;
     }
     if ($('chatWindow') && $('chatWindow').style.display !== 'none') {
@@ -1554,7 +1569,7 @@
       if ($('contentPage')?.style.display !== 'none') {
         handlingPopState = true;
         navigateToBreadcrumbIndex(0);
-        queueMicrotask(() => { handlingPopState = false; });
+        setTimeout(() => { handlingPopState = false; }, 0);
       }
       return;
     }
@@ -1573,7 +1588,8 @@
         if (isDefaultTab) targetIndex = 0;
       }
       navigateToBreadcrumbIndex(targetIndex);
-      queueMicrotask(() => { handlingPopState = false; });
+      if (targetIndex > 0) ensureBackGuard();
+      setTimeout(() => { handlingPopState = false; }, 0);
     }
   });
   function visiblePageTitle() {
@@ -1658,7 +1674,7 @@
     fitBreadcrumbText(nav);
     if (!handlingPopState && breadcrumbs.length > 1 && navSignature !== lastPushedSignature) {
       lastPushedSignature = navSignature;
-      pushHostHistory({ upkeepNav: true, sig: navSignature });
+      ensureBackGuard();
     } else if (handlingPopState) {
       lastPushedSignature = breadcrumbs.length > 1 ? navSignature : '';
     }
