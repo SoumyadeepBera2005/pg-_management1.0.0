@@ -2454,6 +2454,7 @@
   let latestChatPayload = null;
   let chatLongPressTimer = null;
   let chatLongPressMoved = false;
+  let chatLongPressTriggered = false;
   let chatLongPressStartX = 0;
   let chatLongPressStartY = 0;
   let chatSuppressClickUntil = 0;
@@ -2498,7 +2499,7 @@
   chatForm.insertAdjacentElement('beforebegin', editBanner);
   chatWindow.appendChild(deleteSheet);
   const typingStyle = document.createElement('style');
-  typingStyle.textContent = '.upkeep-chat-typing{min-height:0;padding:0 14px;background:#f7fafc;color:#16749a;font-size:12px;font-weight:650}.upkeep-chat-typing:not(:empty){padding-top:7px;padding-bottom:7px}.upkeep-chat-edit-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 14px;background:#eaf5ff;border-top:1px solid #cfe6f7;color:#0b5e85;font-size:12px;font-weight:700}.upkeep-chat-edit-bar[hidden]{display:none}.upkeep-chat-edit-bar button{border:0;background:transparent;color:#0b5e85;font-size:16px;font-weight:800;line-height:1;padding:2px 6px;cursor:pointer}.upkeep-chat-clear-btn{border:1px solid rgba(255,255,255,.3)!important;background:rgba(255,255,255,.14)!important;color:#fff!important;font-size:12px!important;font-weight:700;padding:5px 11px;border-radius:8px;margin-left:auto;margin-right:10px;cursor:pointer;line-height:1.2}.upkeep-chat-selection-bar{display:flex;align-items:center;gap:8px;padding:8px 14px;background:#eaf5ff;border-bottom:1px solid #cfe6f7;color:#0b4d6e;font-size:13px;font-weight:700}.upkeep-chat-selection-bar[hidden]{display:none}.upkeep-chat-selection-count{margin-right:auto}.upkeep-chat-sel-btn{display:inline-flex;align-items:center;gap:5px;border:1px solid #c5dff0;background:#fff;color:#183c59;font-size:12px;font-weight:700;padding:5px 10px;border-radius:8px;cursor:pointer}.upkeep-chat-sel-btn.danger{border-color:#f2c9c4;background:#fff5f4;color:#b43d35}.upkeep-chat-sel-close{border:0;background:transparent;color:#0b4d6e;font-size:20px;font-weight:800;line-height:1;padding:2px 6px;cursor:pointer}.chat-message{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;transition:background .12s ease,outline-color .12s ease}.chat-message.is-selected{outline:2px solid #087fa5;background:#dff1fb!important}.chat-message .chat-sender{font-size:13px;font-weight:800;color:#08799b;margin-bottom:4px}.chat-message .chat-text{font-size:15px;line-height:1.45}.chat-message .chat-time{font-size:11px;color:#718096;margin-top:6px}.chat-compose input{font-size:14px}.upkeep-chat-delete-sheet{position:absolute;inset:0;z-index:20;background:rgba(15,23,42,.45);display:flex;align-items:flex-end;justify-content:center;padding:14px}.upkeep-chat-delete-sheet[hidden]{display:none}.upkeep-chat-delete-card{width:100%;max-width:360px;background:#fff;border-radius:16px;padding:14px;box-shadow:0 12px 30px rgba(15,23,42,.22);display:flex;flex-direction:column;gap:8px}.upkeep-chat-delete-title{font-size:14px;font-weight:800;color:#183c59;margin-bottom:2px;text-align:center}.upkeep-chat-delete-option{width:100%;border:1px solid #e2e8f0;background:#f8fafc;color:#183c59;font-size:14px;font-weight:700;padding:11px 12px;border-radius:11px;cursor:pointer;text-align:center}.upkeep-chat-delete-option.danger{border-color:#f2c9c4;background:#fff5f4;color:#c53030}.upkeep-chat-delete-option.cancel{background:#fff;color:#64748b}';
+  typingStyle.textContent = '.upkeep-chat-typing{min-height:0;padding:0 14px;background:#f7fafc;color:#16749a;font-size:12px;font-weight:650}.upkeep-chat-typing:not(:empty){padding-top:7px;padding-bottom:7px}.upkeep-chat-edit-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 14px;background:#eaf5ff;border-top:1px solid #cfe6f7;color:#0b5e85;font-size:12px;font-weight:700}.upkeep-chat-edit-bar[hidden]{display:none}.upkeep-chat-edit-bar button{border:0;background:transparent;color:#0b5e85;font-size:16px;font-weight:800;line-height:1;padding:2px 6px;cursor:pointer}.upkeep-chat-clear-btn{border:1px solid rgba(255,255,255,.3)!important;background:rgba(255,255,255,.14)!important;color:#fff!important;font-size:12px!important;font-weight:700;padding:5px 11px;border-radius:8px;margin-left:auto;margin-right:10px;cursor:pointer;line-height:1.2}.upkeep-chat-selection-bar{display:flex;align-items:center;gap:8px;padding:8px 14px;background:#eaf5ff;border-bottom:1px solid #cfe6f7;color:#0b4d6e;font-size:13px;font-weight:700}.upkeep-chat-selection-bar[hidden]{display:none}.upkeep-chat-selection-count{margin-right:auto}.upkeep-chat-sel-btn{display:inline-flex;align-items:center;gap:5px;border:1px solid #c5dff0;background:#fff;color:#183c59;font-size:12px;font-weight:700;padding:5px 10px;border-radius:8px;cursor:pointer}.upkeep-chat-sel-btn.danger{border-color:#f2c9c4;background:#fff5f4;color:#b43d35}.upkeep-chat-sel-close{border:0;background:transparent;color:#0b4d6e;font-size:20px;font-weight:800;line-height:1;padding:2px 6px;cursor:pointer}.chat-message{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;transition:background .12s ease,outline-color .12s ease}.chat-message.is-selected{outline:2px solid #087fa5;background:#dff1fb!important}.chat-message .chat-sender{font-size:13px;font-weight:800;color:#08799b;margin-bottom:4px}.chat-message .chat-text{font-size:15px;line-height:1.45}.chat-message .chat-time{font-size:11px;color:#718096;margin-top:6px}.chat-compose input{font-size:14px}.upkeep-chat-delete-sheet{position:absolute;inset:0;z-index:20;background:rgba(15,23,42,.45);display:flex;align-items:flex-end;justify-content:center;padding:14px}.upkeep-chat-delete-sheet[hidden]{display:none}.upkeep-chat-delete-card{width:100%;max-width:360px;background:#fff;border-radius:16px;padding:14px;box-shadow:0 12px 30px rgba(15,23,42,.22);display:flex;flex-direction:column;gap:8px}.upkeep-chat-delete-title{font-size:14px;font-weight:800;color:#183c59;margin-bottom:2px;text-align:center}.upkeep-chat-delete-option{width:100%;border:1px solid #e2e8f0;background:#f8fafc;color:#183c59;font-size:14px;font-weight:700;padding:11px 12px;border-radius:11px;cursor:pointer;text-align:center}.upkeep-chat-delete-option.danger{border-color:#f2c9c4;background:#fff5f4;color:#c53030}.upkeep-chat-delete-option.cancel{background:#fff;color:#64748b}';
   document.head.append(typingStyle);
 
   const chatPrefsKey = () => `upkeep_chat_prefs_${communityKey()}_${currentUser?.phone || 'guest'}`;
@@ -2572,10 +2573,18 @@
     `;
   };
 
+  const syncSelectedBubbleClasses = () => {
+    if (!chatBox) return;
+    chatBox.querySelectorAll('.chat-message[data-chat-id]').forEach(bubble => {
+      const id = bubble.getAttribute('data-chat-id') || '';
+      bubble.classList.toggle('is-selected', selectedChatMessageIds.has(id));
+    });
+  };
+
   const clearSelectedChatMessages = () => {
     selectedChatMessageIds.clear();
     updateSelectionBar();
-    if (latestChatPayload) renderSharedChat(latestChatPayload);
+    syncSelectedBubbleClasses();
   };
 
   const toggleSelectedChatMessage = messageId => {
@@ -2584,7 +2593,7 @@
     if (selectedChatMessageIds.has(id)) selectedChatMessageIds.delete(id);
     else selectedChatMessageIds.add(id);
     updateSelectionBar();
-    if (latestChatPayload) renderSharedChat(latestChatPayload);
+    syncSelectedBubbleClasses();
   };
 
   const selectChatMessage = messageId => {
@@ -2592,7 +2601,7 @@
     if (!id) return;
     selectedChatMessageIds.add(id);
     updateSelectionBar();
-    if (latestChatPayload) renderSharedChat(latestChatPayload);
+    syncSelectedBubbleClasses();
   };
 
   const closeDeleteSheet = () => {
@@ -2744,14 +2753,14 @@
     const safe = value => escapeHtml(String(value || ''));
     const nextHtml = messages.map(message => {
       const mine = Number(message.memberId) === Number(payload.currentMemberId);
-      const selected = selectedChatMessageIds.has(String(message.id));
       const reply = message.replyText ? `<div class="chat-quote"><b>${safe(message.replyName)}</b><br>${safe(message.replyText)}</div>` : '';
-      return `<div class="chat-message ${mine ? 'mine' : ''}${selected ? ' is-selected' : ''}" data-chat-id="${safe(message.id)}"><div class="chat-sender">${safe(message.name)}</div>${reply}<div class="chat-text">${safe(message.text)}</div><div class="chat-time">${safe(chatTime(message.createdAt))}${mine ? ', ' + String.fromCharCode(10003) + ' Sent' : ''}</div></div>`;
+      return `<div class="chat-message ${mine ? 'mine' : ''}" data-chat-id="${safe(message.id)}"><div class="chat-sender">${safe(message.name)}</div>${reply}<div class="chat-text">${safe(message.text)}</div><div class="chat-time">${safe(chatTime(message.createdAt))}${mine ? ', ' + String.fromCharCode(10003) + ' Sent' : ''}</div></div>`;
     }).join('') || '<div class="chat-empty">No messages yet. Start the conversation.</div>';
     if (chatBox.dataset.lastHtml !== nextHtml) {
       chatBox.dataset.lastHtml = nextHtml;
       chatBox.innerHTML = nextHtml;
     }
+    syncSelectedBubbleClasses();
     const typing = (payload.typing || []).map(item => item.name).filter(Boolean);
     typingIndicator.textContent = typing.length === 1
       ? `${typing[0]} is typing...`
@@ -2765,12 +2774,14 @@
     if (!bubble) return;
     clearTimeout(chatLongPressTimer);
     chatLongPressMoved = false;
+    chatLongPressTriggered = false;
     chatLongPressStartX = clientX;
     chatLongPressStartY = clientY;
     const id = bubble.getAttribute('data-chat-id');
     chatLongPressTimer = setTimeout(() => {
       if (chatLongPressMoved || !id) return;
-      chatSuppressClickUntil = Date.now() + 350;
+      chatLongPressTriggered = true;
+      chatSuppressClickUntil = Date.now() + 800;
       if (navigator.vibrate) navigator.vibrate(15);
       if (selectedChatMessageIds.size > 0) toggleSelectedChatMessage(id);
       else selectChatMessage(id);
@@ -2778,6 +2789,10 @@
   };
   const cancelChatLongPress = () => {
     clearTimeout(chatLongPressTimer);
+    if (chatLongPressTriggered) {
+      chatSuppressClickUntil = Date.now() + 450;
+      chatLongPressTriggered = false;
+    }
   };
   chatBox?.addEventListener('touchstart', event => {
     const touch = event.touches?.[0];
@@ -2808,7 +2823,8 @@
     const bubble = event.target.closest('.chat-message[data-chat-id]');
     if (!bubble) return;
     event.preventDefault();
-    toggleSelectedChatMessage(bubble.getAttribute('data-chat-id'));
+    if (chatLongPressTriggered || Date.now() < chatSuppressClickUntil) return;
+    selectChatMessage(bubble.getAttribute('data-chat-id'));
   });
   chatBox?.addEventListener('click', event => {
     if (Date.now() < chatSuppressClickUntil) return;
