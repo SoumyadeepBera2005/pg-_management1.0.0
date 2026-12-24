@@ -1535,11 +1535,13 @@
       let targetIndex = Math.max(0, breadcrumbs.length - 2);
       const target = breadcrumbs[targetIndex];
       const current = breadcrumbs[breadcrumbs.length - 1];
-      if (target && !target.kind && current?.kind === 'shared' && (current.view === 'all' || current.view === 'mine') && target.route === current.route) {
-        targetIndex = 0;
-      }
-      if (target && !target.kind && current?.kind === 'tasks' && current.view === 'all' && target.route === current.route) {
-        targetIndex = 0;
+      if (target && !target.kind && target.route === current?.route) {
+        const isDefaultTab =
+          (current.kind === 'shared' && (current.view === 'all' || current.view === 'mine')) ||
+          (current.kind === 'tasks' && current.view === 'all') ||
+          (current.kind === 'report' && current.view === 'add') ||
+          (current.kind === 'rules' && current.view === (currentUser?.role === 'Admin' ? 'add' : 'view'));
+        if (isDefaultTab) targetIndex = 0;
       }
       navigateToBreadcrumbIndex(targetIndex);
       if (targetIndex > 0) {
