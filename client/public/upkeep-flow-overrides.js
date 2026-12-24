@@ -933,15 +933,15 @@
       const expanded = String(expandedReportId) === String(report.id);
       const isOutgoing = report.direction === 'outgoing';
       const arrow = isOutgoing
-        ? '<span style="color:#087fa5;font-weight:900;margin-right:6px" title="Sent by you">&#8593;</span>'
-        : '<span style="color:#c43c35;font-weight:900;margin-right:6px" title="Reported to you">&#8595;</span>';
+        ? '<span style="display:inline-block;transform:rotate(-25deg);color:#087fa5;font-weight:900;font-size:15px;line-height:1;flex:0 0 auto" title="Sent by you">&#8593;</span>'
+        : '<span style="display:inline-block;transform:rotate(-25deg);color:#c43c35;font-weight:900;font-size:15px;line-height:1;flex:0 0 auto" title="Reported to you">&#8595;</span>';
       const metaText = isOutgoing
         ? `Reported to ${escapeHtml(report.reportedName || '')}`
         : `Reported by ${escapeHtml(report.reporterName || '')}`;
       const date = new Date(Number(report.createdAt)).toLocaleString('en-IN', {
         day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
       });
-      return `<article class="bs-card"><button type="button" class="bs-row" data-report-toggle="${attr(String(report.id))}" aria-expanded="${expanded}"><span>${arrow}<b>${escapeHtml(report.subject)}</b></span><b class="meal-history-chevron">${expanded ? '-' : '+'}</b></button>${expanded ? `<div class="bs-more" style="overflow-wrap:anywhere"><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0">${escapeHtml(report.reason)}</p><small>${metaText}<br>${date}</small></div>` : ''}</article>`;
+      return `<article class="bs-card"><button type="button" class="bs-row" data-report-toggle="${attr(String(report.id))}" aria-expanded="${expanded}"><span style="display:inline-flex;align-items:center;gap:8px;min-width:0">${arrow}<b style="min-width:0">${escapeHtml(report.subject)}</b></span><b class="meal-history-chevron">${expanded ? '-' : '+'}</b></button>${expanded ? `<div class="bs-more" style="overflow-wrap:anywhere"><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0">${escapeHtml(report.reason)}</p><small>${metaText}<br>${date}</small></div>` : ''}</article>`;
     }).join('');
     const memberChips = members.map(member => `<button type="button" data-report-member="${attr(member.phone)}" class="${reportDraft.targetPhones.includes(member.phone) ? 'on' : ''}">${escapeHtml(member.name)}</button>`).join('');
     const body = reportTab === 'mine'

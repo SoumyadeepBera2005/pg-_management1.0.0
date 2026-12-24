@@ -20,15 +20,44 @@ router.get('/', requireAuth, async (req, res, next) => {
        ORDER BY r.created_at DESC, r.id DESC`,
       [req.auth.roomId, req.auth.memberId, req.auth.memberId]
     );
-    const reportsOnMe = rows.map((row) => ({
-      id: row.id,
-      subject: row.subject,
-      reason: row.reason,
-      createdAt: row.createdAt,
-      reporterName: row.reporterName,
-      reportedName: row.reportedName,
-      direction: Number(row.reportedMemberId) === Number(req.auth.memberId) ? 'incoming' : 'outgoing',
-    }));
+    const reportsOnMe = [];
+    const outgoingGroups = new Map();
+    for (const row of rows) {
+      const isIncoming = Number(row.reportedMemberId) === Number(req.auth.memberId);
+      if (isIncoming) {
+        reportsOnMe.push({
+          id: row.id,
+          subject: row.subject,
+          reason: row.reason,
+          createdAt: row.createdAt,
+          reporterName: row.reporterName,
+          reportedName: row.reportedName,
+          direction: 'incoming',
+        });
+      } else {
+        const groupKey = `${row.createdAt}::${row.subject}::${row.reason}`;
+        const existing = outgoingGroups.get(groupKey);
+        if (existing) {
+          if (row.reportedName && !existing.reportedNames.includes(row.reportedName)) {
+            existing.reportedNames.push(row.reportedName);
+            existing.reportedName = existing.reportedNames.join(', ');
+          }
+        } else {
+          const item = {
+            id: row.id,
+            subject: row.subject,
+            reason: row.reason,
+            createdAt: row.createdAt,
+            reporterName: row.reporterName,
+            reportedName: row.reportedName || '',
+            reportedNames: row.reportedName ? [row.reportedName] : [],
+            direction: 'outgoing',
+          };
+          outgoingGroups.set(groupKey, item);
+          reportsOnMe.push(item);
+        }
+      }
+    }
     res.json({ reportsOnMe });
   } catch (error) {
     next(error);
