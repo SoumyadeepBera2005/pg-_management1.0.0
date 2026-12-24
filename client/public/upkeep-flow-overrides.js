@@ -2449,26 +2449,76 @@
   let chatLoadInProgress = false;
   let lastChatMessageId = '';
   let editingChatMessage = null;
+  let selectedChatMessageId = '';
   let latestChatMessages = [];
+  let latestChatPayload = null;
+  let chatLongPressTimer = null;
+  let chatLongPressMoved = false;
+  let chatLongPressStartX = 0;
+  let chatLongPressStartY = 0;
+  let chatSuppressClickUntil = 0;
   const CHAT_EDIT_WINDOW_MS = 60 * 60 * 1000;
   const CHAT_DELETE_WINDOW_MS = 24 * 60 * 60 * 1000;
-  const CHAT_ICON_EDIT = '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="blue" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg>';
-  const CHAT_ICON_DELETE = '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>';
+  const CHAT_ICON_EDIT = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="blue" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg>';
+  const CHAT_ICON_DELETE = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>';
   const chatBox = $('chatMessages');
   const chatForm = $('chatForm');
   const chatInput = $('chatInput');
   const chatWindow = $('chatWindow');
+  const chatDragHandle = $('chatDragHandle');
   const typingIndicator = document.createElement('div');
   typingIndicator.className = 'upkeep-chat-typing';
   typingIndicator.setAttribute('aria-live', 'polite');
   const editBanner = document.createElement('div');
   editBanner.className = 'upkeep-chat-edit-bar';
   editBanner.hidden = true;
+  const selectionBar = document.createElement('div');
+  selectionBar.className = 'upkeep-chat-selection-bar';
+  selectionBar.hidden = true;
+  const deleteSheet = document.createElement('div');
+  deleteSheet.className = 'upkeep-chat-delete-sheet';
+  deleteSheet.hidden = true;
+  if (chatDragHandle) {
+    chatDragHandle.insertAdjacentElement('afterend', selectionBar);
+    const closeBtn = $('closeChat');
+    if (closeBtn && !$('clearChatBtn')) {
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.id = 'clearChatBtn';
+      clearBtn.className = 'upkeep-chat-clear-btn';
+      clearBtn.textContent = 'Clear';
+      clearBtn.setAttribute('aria-label', 'Clear my chat');
+      closeBtn.insertAdjacentElement('beforebegin', clearBtn);
+      const stopDrag = e => e.stopPropagation();
+      clearBtn.addEventListener('mousedown', stopDrag);
+      clearBtn.addEventListener('touchstart', stopDrag, { passive: true });
+    }
+  }
   chatForm.insertAdjacentElement('beforebegin', typingIndicator);
   chatForm.insertAdjacentElement('beforebegin', editBanner);
+  chatWindow.appendChild(deleteSheet);
   const typingStyle = document.createElement('style');
-  typingStyle.textContent = '.upkeep-chat-typing{min-height:0;padding:0 14px;background:#f7fafc;color:#16749a;font-size:12px;font-weight:650}.upkeep-chat-typing:not(:empty){padding-top:7px;padding-bottom:7px}.upkeep-chat-edit-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 14px;background:#eaf5ff;border-top:1px solid #cfe6f7;color:#0b5e85;font-size:12px;font-weight:700}.upkeep-chat-edit-bar[hidden]{display:none}.upkeep-chat-edit-bar button{border:0;background:transparent;color:#0b5e85;font-size:16px;font-weight:800;line-height:1;padding:2px 6px;cursor:pointer}.chat-message .chat-sender{font-size:13px;font-weight:800;color:#08799b;margin-bottom:4px}.chat-message .chat-text{font-size:15px;line-height:1.45}.chat-message .chat-time{font-size:11px;color:#718096;margin-top:0}.chat-compose input{font-size:14px}.chat-msg-footer{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:6px}.chat-msg-actions{display:inline-flex;align-items:center;gap:4px;margin-right:auto}.chat-action-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border:1px solid #d5e6f2;border-radius:7px;background:#fff;padding:0;cursor:pointer}.chat-action-btn.danger{border-color:#f3d2cf;background:#fff7f6}';
+  typingStyle.textContent = '.upkeep-chat-typing{min-height:0;padding:0 14px;background:#f7fafc;color:#16749a;font-size:12px;font-weight:650}.upkeep-chat-typing:not(:empty){padding-top:7px;padding-bottom:7px}.upkeep-chat-edit-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 14px;background:#eaf5ff;border-top:1px solid #cfe6f7;color:#0b5e85;font-size:12px;font-weight:700}.upkeep-chat-edit-bar[hidden]{display:none}.upkeep-chat-edit-bar button{border:0;background:transparent;color:#0b5e85;font-size:16px;font-weight:800;line-height:1;padding:2px 6px;cursor:pointer}.upkeep-chat-clear-btn{border:1px solid rgba(255,255,255,.3)!important;background:rgba(255,255,255,.14)!important;color:#fff!important;font-size:12px!important;font-weight:700;padding:5px 11px;border-radius:8px;margin-left:auto;margin-right:10px;cursor:pointer;line-height:1.2}.upkeep-chat-selection-bar{display:flex;align-items:center;gap:8px;padding:8px 14px;background:#eaf5ff;border-bottom:1px solid #cfe6f7;color:#0b4d6e;font-size:13px;font-weight:700}.upkeep-chat-selection-bar[hidden]{display:none}.upkeep-chat-selection-count{margin-right:auto}.upkeep-chat-sel-btn{display:inline-flex;align-items:center;gap:5px;border:1px solid #c5dff0;background:#fff;color:#183c59;font-size:12px;font-weight:700;padding:5px 10px;border-radius:8px;cursor:pointer}.upkeep-chat-sel-btn.danger{border-color:#f2c9c4;background:#fff5f4;color:#b43d35}.upkeep-chat-sel-close{border:0;background:transparent;color:#0b4d6e;font-size:20px;font-weight:800;line-height:1;padding:2px 6px;cursor:pointer}.chat-message{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;transition:background .12s ease,outline-color .12s ease}.chat-message.is-selected{outline:2px solid #087fa5;background:#dff1fb!important}.chat-message .chat-sender{font-size:13px;font-weight:800;color:#08799b;margin-bottom:4px}.chat-message .chat-text{font-size:15px;line-height:1.45}.chat-message .chat-time{font-size:11px;color:#718096;margin-top:6px}.chat-compose input{font-size:14px}.upkeep-chat-delete-sheet{position:absolute;inset:0;z-index:20;background:rgba(15,23,42,.45);display:flex;align-items:flex-end;justify-content:center;padding:14px}.upkeep-chat-delete-sheet[hidden]{display:none}.upkeep-chat-delete-card{width:100%;max-width:360px;background:#fff;border-radius:16px;padding:14px;box-shadow:0 12px 30px rgba(15,23,42,.22);display:flex;flex-direction:column;gap:8px}.upkeep-chat-delete-title{font-size:14px;font-weight:800;color:#183c59;margin-bottom:2px;text-align:center}.upkeep-chat-delete-option{width:100%;border:1px solid #e2e8f0;background:#f8fafc;color:#183c59;font-size:14px;font-weight:700;padding:11px 12px;border-radius:11px;cursor:pointer;text-align:center}.upkeep-chat-delete-option.danger{border-color:#f2c9c4;background:#fff5f4;color:#c53030}.upkeep-chat-delete-option.cancel{background:#fff;color:#64748b}';
   document.head.append(typingStyle);
+
+  const chatPrefsKey = () => `upkeep_chat_prefs_${communityKey()}_${currentUser?.phone || 'guest'}`;
+  const getChatPrefs = () => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(chatPrefsKey()) || '{}');
+      return {
+        clearedBeforeId: Number(parsed.clearedBeforeId) || 0,
+        hiddenIds: Array.isArray(parsed.hiddenIds) ? parsed.hiddenIds.map(String) : [],
+      };
+    } catch {
+      return { clearedBeforeId: 0, hiddenIds: [] };
+    }
+  };
+  const saveChatPrefs = prefs => {
+    localStorage.setItem(chatPrefsKey(), JSON.stringify({
+      clearedBeforeId: Number(prefs.clearedBeforeId) || 0,
+      hiddenIds: Array.from(new Set((prefs.hiddenIds || []).map(String))),
+    }));
+  };
 
   const setEditingChatMessage = message => {
     editingChatMessage = message ? { id: String(message.id), text: String(message.text || '') } : null;
@@ -2489,6 +2539,147 @@
     chatInput.value = '';
   });
 
+  const getMessagePermissions = message => {
+    if (!message || !latestChatPayload) return { mine: false, canEdit: false, canDeleteForEveryone: false };
+    const mine = Number(message.memberId) === Number(latestChatPayload.currentMemberId);
+    const createdAt = Number(message.createdAt || 0);
+    const ageMs = createdAt > 0 ? Date.now() - createdAt : Number.POSITIVE_INFINITY;
+    return {
+      mine,
+      canEdit: mine && ageMs <= CHAT_EDIT_WINDOW_MS,
+      canDeleteForEveryone: mine && ageMs <= CHAT_DELETE_WINDOW_MS,
+    };
+  };
+
+  const updateSelectionBar = () => {
+    if (!selectedChatMessageId) {
+      selectionBar.hidden = true;
+      selectionBar.innerHTML = '';
+      return;
+    }
+    const target = latestChatMessages.find(item => String(item.id) === String(selectedChatMessageId));
+    if (!target) {
+      selectedChatMessageId = '';
+      selectionBar.hidden = true;
+      selectionBar.innerHTML = '';
+      return;
+    }
+    const { canEdit } = getMessagePermissions(target);
+    selectionBar.hidden = false;
+    selectionBar.innerHTML = `
+      <span class="upkeep-chat-selection-count">1 message selected</span>
+      ${canEdit ? `<button type="button" class="upkeep-chat-sel-btn" data-chat-sel-edit>${CHAT_ICON_EDIT}<span>Edit</span></button>` : ''}
+      <button type="button" class="upkeep-chat-sel-btn danger" data-chat-sel-delete>${CHAT_ICON_DELETE}<span>Delete</span></button>
+      <button type="button" class="upkeep-chat-sel-close" data-chat-sel-clear aria-label="Clear selection">&times;</button>
+    `;
+  };
+
+  const setSelectedChatMessage = messageId => {
+    selectedChatMessageId = messageId ? String(messageId) : '';
+    updateSelectionBar();
+    if (latestChatPayload) renderSharedChat(latestChatPayload);
+  };
+
+  const closeDeleteSheet = () => {
+    deleteSheet.hidden = true;
+    deleteSheet.innerHTML = '';
+  };
+
+  const openDeleteSheet = message => {
+    if (!message) return;
+    const { canDeleteForEveryone } = getMessagePermissions(message);
+    deleteSheet.hidden = false;
+    deleteSheet.innerHTML = `
+      <div class="upkeep-chat-delete-card" role="dialog" aria-label="Delete message options">
+        <div class="upkeep-chat-delete-title">Delete message?</div>
+        ${canDeleteForEveryone ? `<button type="button" class="upkeep-chat-delete-option danger" data-chat-delete-mode="everyone" data-chat-id="${escapeHtml(String(message.id))}">Delete for everyone</button>` : ''}
+        <button type="button" class="upkeep-chat-delete-option" data-chat-delete-mode="me" data-chat-id="${escapeHtml(String(message.id))}">Delete for me</button>
+        <button type="button" class="upkeep-chat-delete-option cancel" data-chat-delete-mode="cancel">Cancel</button>
+      </div>
+    `;
+  };
+
+  selectionBar.addEventListener('click', event => {
+    if (event.target.closest('[data-chat-sel-clear]')) {
+      setSelectedChatMessage('');
+      return;
+    }
+    const target = latestChatMessages.find(item => String(item.id) === String(selectedChatMessageId));
+    if (!target) {
+      setSelectedChatMessage('');
+      return;
+    }
+    if (event.target.closest('[data-chat-sel-edit]')) {
+      setEditingChatMessage(target);
+      setSelectedChatMessage('');
+      return;
+    }
+    if (event.target.closest('[data-chat-sel-delete]')) {
+      openDeleteSheet(target);
+    }
+  });
+
+  deleteSheet.addEventListener('click', async event => {
+    if (event.target === deleteSheet) {
+      closeDeleteSheet();
+      return;
+    }
+    const optionBtn = event.target.closest('[data-chat-delete-mode]');
+    if (!optionBtn) return;
+    const mode = optionBtn.getAttribute('data-chat-delete-mode');
+    const id = optionBtn.getAttribute('data-chat-id');
+    if (mode === 'cancel' || !id) {
+      closeDeleteSheet();
+      return;
+    }
+    if (mode === 'me') {
+      const prefs = getChatPrefs();
+      prefs.hiddenIds.push(String(id));
+      saveChatPrefs(prefs);
+      if (editingChatMessage && String(editingChatMessage.id) === String(id)) {
+        setEditingChatMessage(null);
+        chatInput.value = '';
+      }
+      closeDeleteSheet();
+      setSelectedChatMessage('');
+      toast('Message deleted for you');
+      return;
+    }
+    if (mode === 'everyone') {
+      optionBtn.disabled = true;
+      try {
+        await chatRequest(`/api/chat/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (editingChatMessage && String(editingChatMessage.id) === String(id)) {
+          setEditingChatMessage(null);
+          chatInput.value = '';
+        }
+        closeDeleteSheet();
+        selectedChatMessageId = '';
+        updateSelectionBar();
+        await refreshSharedChat();
+        toast('Message deleted for everyone');
+      } catch (error) {
+        toast(error.message || 'Message could not be deleted');
+      } finally {
+        optionBtn.disabled = false;
+      }
+    }
+  });
+
+  $('clearChatBtn')?.addEventListener('click', event => {
+    event.stopPropagation();
+    if (!window.confirm('Clear all chat messages for you? Other members will still see them.')) return;
+    const rawMessages = Array.isArray(latestChatPayload?.messages) ? latestChatPayload.messages : [];
+    const maxId = rawMessages.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0);
+    const prefs = getChatPrefs();
+    prefs.clearedBeforeId = Math.max(prefs.clearedBeforeId, maxId);
+    saveChatPrefs(prefs);
+    setEditingChatMessage(null);
+    closeDeleteSheet();
+    setSelectedChatMessage('');
+    toast('Your chat has been cleared');
+  });
+
   const chatRequest = async (path, options = {}) => {
     const response = await fetch(apiUrl(path), {
       ...options,
@@ -2504,9 +2695,17 @@
   };
   const renderSharedChat = payload => {
     if (!chatBox) return;
-    const messages = Array.isArray(payload.messages) ? payload.messages : [];
+    latestChatPayload = payload;
+    const rawMessages = Array.isArray(payload.messages) ? payload.messages : [];
+    const prefs = getChatPrefs();
+    const hiddenSet = new Set(prefs.hiddenIds);
+    const messages = rawMessages.filter(message => Number(message.id) > prefs.clearedBeforeId && !hiddenSet.has(String(message.id)));
     latestChatMessages = messages;
-    const newestId = messages.length ? Number(messages[messages.length - 1].id) : 0;
+    if (selectedChatMessageId && !messages.some(item => String(item.id) === String(selectedChatMessageId))) {
+      selectedChatMessageId = '';
+    }
+    updateSelectionBar();
+    const newestId = rawMessages.length ? Number(rawMessages[rawMessages.length - 1].id) : 0;
     const chatReadKey = `upkeep_chat_read_${communityKey()}_${currentUser.phone}`;
     let lastReadId = Number(localStorage.getItem(chatReadKey));
     if (!Number.isFinite(lastReadId) || lastReadId < 0) {
@@ -2522,18 +2721,11 @@
     $('chatBubble').setAttribute('aria-label', unread ? 'Open community chat, new message' : 'Open community chat');
     const stayAtBottom = chatBox.scrollHeight - chatBox.scrollTop - chatBox.clientHeight < 70;
     const safe = value => escapeHtml(String(value || ''));
-    const now = Date.now();
     const nextHtml = messages.map(message => {
       const mine = Number(message.memberId) === Number(payload.currentMemberId);
-      const createdAt = Number(message.createdAt || 0);
-      const ageMs = createdAt > 0 ? now - createdAt : Number.POSITIVE_INFINITY;
-      const canEdit = mine && ageMs <= CHAT_EDIT_WINDOW_MS;
-      const canDelete = mine && ageMs <= CHAT_DELETE_WINDOW_MS;
-      const actions = (canEdit || canDelete)
-        ? `<div class="chat-msg-actions">${canEdit ? `<button type="button" class="chat-action-btn" data-chat-edit="${safe(message.id)}" title="Edit" aria-label="Edit message">${CHAT_ICON_EDIT}</button>` : ''}${canDelete ? `<button type="button" class="chat-action-btn danger" data-chat-delete="${safe(message.id)}" title="Delete" aria-label="Delete message">${CHAT_ICON_DELETE}</button>` : ''}</div>`
-        : '';
+      const selected = String(message.id) === String(selectedChatMessageId);
       const reply = message.replyText ? `<div class="chat-quote"><b>${safe(message.replyName)}</b><br>${safe(message.replyText)}</div>` : '';
-      return `<div class="chat-message ${mine ? 'mine' : ''}"><div class="chat-sender">${safe(message.name)}</div>${reply}<div class="chat-text">${safe(message.text)}</div><div class="chat-msg-footer">${actions}<div class="chat-time">${safe(chatTime(message.createdAt))}${mine ? ', ' + String.fromCharCode(10003) + ' Sent' : ''}</div></div></div>`;
+      return `<div class="chat-message ${mine ? 'mine' : ''}${selected ? ' is-selected' : ''}" data-chat-id="${safe(message.id)}"><div class="chat-sender">${safe(message.name)}</div>${reply}<div class="chat-text">${safe(message.text)}</div><div class="chat-time">${safe(chatTime(message.createdAt))}${mine ? ', ' + String.fromCharCode(10003) + ' Sent' : ''}</div></div>`;
     }).join('') || '<div class="chat-empty">No messages yet. Start the conversation.</div>';
     if (chatBox.dataset.lastHtml !== nextHtml) {
       chatBox.dataset.lastHtml = nextHtml;
@@ -2547,32 +2739,61 @@
     if (stayAtBottom || (newestMessageId && newestMessageId !== lastChatMessageId)) chatBox.scrollTop = chatBox.scrollHeight;
     lastChatMessageId = newestMessageId;
   };
-  chatBox?.addEventListener('click', async event => {
-    const editBtn = event.target.closest('[data-chat-edit]');
-    if (editBtn) {
-      const id = editBtn.getAttribute('data-chat-edit');
-      const target = latestChatMessages.find(item => String(item.id) === String(id));
-      if (target) setEditingChatMessage(target);
-      return;
+  const startChatLongPress = (event, clientX, clientY) => {
+    const bubble = event.target.closest('.chat-message[data-chat-id]');
+    if (!bubble) return;
+    clearTimeout(chatLongPressTimer);
+    chatLongPressMoved = false;
+    chatLongPressStartX = clientX;
+    chatLongPressStartY = clientY;
+    const id = bubble.getAttribute('data-chat-id');
+    chatLongPressTimer = setTimeout(() => {
+      if (chatLongPressMoved || !id) return;
+      chatSuppressClickUntil = Date.now() + 350;
+      if (navigator.vibrate) navigator.vibrate(15);
+      setSelectedChatMessage(id);
+    }, 450);
+  };
+  const cancelChatLongPress = () => {
+    clearTimeout(chatLongPressTimer);
+  };
+  chatBox?.addEventListener('touchstart', event => {
+    const touch = event.touches?.[0];
+    if (touch) startChatLongPress(event, touch.clientX, touch.clientY);
+  }, { passive: true });
+  chatBox?.addEventListener('touchmove', event => {
+    const touch = event.touches?.[0];
+    if (!touch) return;
+    if (Math.hypot(touch.clientX - chatLongPressStartX, touch.clientY - chatLongPressStartY) > 10) {
+      chatLongPressMoved = true;
+      cancelChatLongPress();
     }
-    const deleteBtn = event.target.closest('[data-chat-delete]');
-    if (deleteBtn) {
-      const id = deleteBtn.getAttribute('data-chat-delete');
-      if (!id || !window.confirm('Delete this message?')) return;
-      deleteBtn.disabled = true;
-      try {
-        await chatRequest(`/api/chat/${encodeURIComponent(id)}`, { method: 'DELETE' });
-        if (editingChatMessage && String(editingChatMessage.id) === String(id)) {
-          setEditingChatMessage(null);
-          chatInput.value = '';
-        }
-        await refreshSharedChat();
-        toast('Message deleted');
-      } catch (error) {
-        toast(error.message || 'Message could not be deleted');
-      } finally {
-        deleteBtn.disabled = false;
-      }
+  }, { passive: true });
+  chatBox?.addEventListener('touchend', cancelChatLongPress, { passive: true });
+  chatBox?.addEventListener('touchcancel', cancelChatLongPress, { passive: true });
+  chatBox?.addEventListener('mousedown', event => {
+    if (event.button === 0) startChatLongPress(event, event.clientX, event.clientY);
+  });
+  chatBox?.addEventListener('mousemove', event => {
+    if (Math.hypot(event.clientX - chatLongPressStartX, event.clientY - chatLongPressStartY) > 10) {
+      chatLongPressMoved = true;
+      cancelChatLongPress();
+    }
+  });
+  chatBox?.addEventListener('mouseup', cancelChatLongPress);
+  chatBox?.addEventListener('mouseleave', cancelChatLongPress);
+  chatBox?.addEventListener('contextmenu', event => {
+    const bubble = event.target.closest('.chat-message[data-chat-id]');
+    if (!bubble) return;
+    event.preventDefault();
+    setSelectedChatMessage(bubble.getAttribute('data-chat-id'));
+  });
+  chatBox?.addEventListener('click', event => {
+    if (Date.now() < chatSuppressClickUntil) return;
+    if (!selectedChatMessageId) return;
+    const bubble = event.target.closest('.chat-message[data-chat-id]');
+    if (!bubble || bubble.getAttribute('data-chat-id') !== selectedChatMessageId) {
+      setSelectedChatMessage('');
     }
   });
   const refreshSharedChat = async () => {
