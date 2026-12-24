@@ -507,6 +507,29 @@
 
   let billHistoryReturnView = 'mine';
   let billAddReturnView = null;
+  function hiddenHistoryStorageKey() {
+    return `upkeep_hidden_history_${communityKey()}_${currentUser?.phone || ''}`;
+  }
+  function getHiddenHistory() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(hiddenHistoryStorageKey()) || '{}');
+      return {
+        bill: Array.isArray(parsed.bill) ? parsed.bill : [],
+        task: Array.isArray(parsed.task) ? parsed.task : [],
+        meal: Array.isArray(parsed.meal) ? parsed.meal : [],
+        bazaar: Array.isArray(parsed.bazaar) ? parsed.bazaar : [],
+      };
+    } catch {
+      return { bill: [], task: [], meal: [], bazaar: [] };
+    }
+  }
+  function hideHistoryItems(type, keys) {
+    const data = getHiddenHistory();
+    const next = new Set(data[type] || []);
+    (Array.isArray(keys) ? keys : [keys]).filter(Boolean).forEach(k => next.add(String(k)));
+    data[type] = [...next];
+    localStorage.setItem(hiddenHistoryStorageKey(), JSON.stringify(data));
+  }
   function renderSharedList(page, view = 'mine') {
     const isBills = page === 'bills';
     const allBillsView = isBills && view === 'all';
@@ -518,16 +541,19 @@
     if (!data) {
       try { data = JSON.parse(localStorage.getItem(storageKey) || '{}'); } catch { data = {}; }
     }
+    const hidden = getHiddenHistory();
+    const billHistKey = item => item.historyKind === 'shared-bill' ? `shared:${item.id}` : `payment:${item.id}`;
+    const taskHistKey = item => `task:${item.id || item.at}`;
     const entries = isBills
       ? historyView ? (() => {
-          return (data.history || []).slice().sort((a, b) => a.at - b.at);
+          return (data.history || []).filter(item => !hidden.bill.includes(billHistKey(item))).slice().sort((a, b) => a.at - b.at);
         })()
         : allBillsView ? (data.bills || [])
           : (data.bills || []).filter(bill => (bill.members || []).includes(currentUser.phone) &&
             (bill.type === 'individual'
               ? bill.members[bill.turn] === currentUser.phone
               : !bill.paid?.[currentUser.phone]))
-      : taskHistoryView ? data.history || []
+      : taskHistoryView ? (data.history || []).filter(item => !hidden.task.includes(taskHistKey(item)))
         : allTasksView ? data.tasks || []
           : (data.tasks || []).filter(task => !task.handoverStatus && task.seq?.length && task.seq[Number(task.turn) || 0] === currentUser.phone);
     const list = entries.slice().reverse().map(item => {
@@ -543,14 +569,14 @@
               return `<div class="bs-line"><span>${escapeHtml(item.names?.[phone] || 'Member')}</span><b class="${paidAt ? 'bill-paid-status' : 'bill-pending-status'}">${paidAt ? `${String.fromCharCode(9989)} ${time}` : 'Pending'}</b></div>`;
             }).join('');
             const dateAdded = new Date(item.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-            const fullDetails = `<div class="bs-line"><span>Bill type</span><b>Shared</b></div><div class="bs-line"><span>Total amount</span><b>\u20b9${Number(item.total).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b></div><div class="bs-line"><span>Added by</span><b>${escapeHtml(item.by || 'Member')}</b></div><div class="bs-line"><span>Added on</span><b>${dateAdded}</b></div>${details}`;
+            const fullDetails = `<div class="bs-line"><span>Bill type</span><b>Shared</b></div><div class="bs-line"><span>Total amount</span><b>\u20b9${Number(item.total).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b></div><div class="bs-line"><span>Added by</span><b>${escapeHtml(item.by || 'Member')}</b></div><div class="bs-line"><span>Added on</span><b>${dateAdded}</b></div>${details}<div class="save-row"><button type="button" class="secondary" data-clear-history="bill" data-clear-key="${attr(billHistKey(item))}">Clear</button></div>`;
             return `<div class="bs-card"><button class="bs-row" data-upkeep-toggle-history-bill="${attr(String(item.id))}" aria-expanded="${expanded}" aria-controls="history-bill-detail-${attr(String(item.id))}"><span><b>${escapeHtml(item.name)}</b></span><span class="bs-amt">\u20b9${Number(item.total).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</span></button>${expanded ? `<div class="bs-more" id="history-bill-detail-${attr(String(item.id))}">${fullDetails}</div>` : ''}</div>`;
           }
           const time = new Date(item.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
           const historyKey = `payment:${item.id}`;
           const expanded = expandedHistoryBillId === historyKey;
           const typeName = item.type === 'ind' ? 'Individual' : 'Shared';
-          const details = `<div class="bs-line"><span>Bill type</span><b>${typeName}</b></div><div class="bs-line"><span>Amount paid</span><b>\u20b9${Number(item.amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></div><div class="bs-line"><span>Paid by</span><b>${escapeHtml(item.who)}</b></div><div class="bs-line"><span>Paid on</span><b>${time}</b></div>`;
+          const details = `<div class="bs-line"><span>Bill type</span><b>${typeName}</b></div><div class="bs-line"><span>Amount paid</span><b>\u20b9${Number(item.amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></div><div class="bs-line"><span>Paid by</span><b>${escapeHtml(item.who)}</b></div><div class="bs-line"><span>Paid on</span><b>${time}</b></div><div class="save-row"><button type="button" class="secondary" data-clear-history="bill" data-clear-key="${attr(billHistKey(item))}">Clear</button></div>`;
           return `<div class="bs-card"><button class="bs-row" data-upkeep-toggle-history-payment="${attr(String(item.id))}" aria-expanded="${expanded}" aria-controls="history-payment-detail-${attr(String(item.id))}"><span><b>${escapeHtml(item.name)}</b><small>${typeName} bill \u00b7 Paid by ${escapeHtml(item.who)}</small></span><span class="bs-amt">\u20b9${Number(item.amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></button>${expanded ? `<div class="bs-more" id="history-payment-detail-${attr(String(item.id))}">${details}</div>` : ''}</div>`;
         }
         const billMembers = item.members || [];
@@ -579,13 +605,13 @@
           ? `<button class="bs-row" data-upkeep-toggle-bill="${attr(String(item.id))}" aria-expanded="${expanded}" aria-controls="bill-detail-${attr(String(item.id))}"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span><span class="bs-amt">\u20b9${amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</span></button>`
           : `<div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span><span class="bs-amt">\u20b9${amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>`;
         const details = item.type === 'individual' ? individualDetails : sharedDetails;
-        return `<div class="bs-card">${summary}${allBillsView && expanded ? `<div class="bs-more" id="bill-detail-${attr(String(item.id))}">${details}</div>` : ''}${due && !allBillsView ? `<button class="bs-done" data-upkeep-pay-bill="${attr(String(item.id))}">Payment Done</button>` : ''}${canRebill ? `<button class="bs-done bs-alt" data-upkeep-rebill-bill="${attr(String(item.id))}">Rebill</button>` : ''}${currentUser.role === 'Admin' && allBillsView ? `<div class="save-row"><button class="secondary" data-upkeep-edit-bill="${attr(String(item.id))}" ${locked ? 'disabled title="Locked after first payment"' : ''}>Edit</button><button class="secondary" data-upkeep-delete-bill="${attr(String(item.id))}" ${locked ? 'disabled title="Locked after first payment"' : ''}>Delete</button></div>` : ''}${editing ? `<div class="card"><div class="field"><label>Bill name</label><input id="editBillName" maxlength="160" value="${attr(item.name)}"></div><div class="field"><label>Total amount</label><input id="editBillAmount" type="number" min="0.01" step="0.01" value="${Number(item.total)}"></div><div class="field"><label>Bill type</label><select id="editBillType"><option value="sh" ${item.type === 'shared' ? 'selected' : ''}>Shared</option><option value="ind" ${item.type === 'ind' ? 'selected' : ''}>Individual</option></select></div><div class="save-row"><button class="secondary" data-upkeep-cancel-edit>Cancel</button><button class="save-btn" data-upkeep-save-edit="${attr(String(item.id))}">Save</button></div></div>` : ''}</div>`;
+        return `<div class="bs-card">${summary}${allBillsView && expanded ? `<div class="bs-more" id="bill-detail-${attr(String(item.id))}">${details}</div>` : ''}${due && !allBillsView ? `<button class="bs-done" data-upkeep-pay-bill="${attr(String(item.id))}">Payment Done</button>` : ''}${canRebill ? `<button class="bs-done bs-alt" data-upkeep-rebill-bill="${attr(String(item.id))}">Rebill</button>` : ''}${String(item.by || '').toLowerCase() === String(currentUser.name || '').toLowerCase() && allBillsView ? `<div class="save-row"><button class="secondary" data-upkeep-edit-bill="${attr(String(item.id))}" ${locked ? 'disabled title="Locked after first payment"' : ''}>Edit</button><button class="secondary" data-upkeep-delete-bill="${attr(String(item.id))}" ${locked ? 'disabled title="Locked after first payment"' : ''}>Delete</button></div>` : ''}${editing ? `<div class="card"><div class="field"><label>Bill name</label><input id="editBillName" maxlength="160" value="${attr(item.name)}"></div><div class="field"><label>Total amount</label><input id="editBillAmount" type="number" min="0.01" step="0.01" value="${Number(item.total)}"></div><div class="field"><label>Bill type</label><select id="editBillType"><option value="sh" ${item.type === 'shared' ? 'selected' : ''}>Shared</option><option value="ind" ${item.type === 'ind' ? 'selected' : ''}>Individual</option></select></div><div class="save-row"><button class="secondary" data-upkeep-cancel-edit>Cancel</button><button class="save-btn" data-upkeep-save-edit="${attr(String(item.id))}">Save</button></div></div>` : ''}</div>`;
       }
       if (taskHistoryView) {
         const time = new Date(item.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
         const expanded = String(expandedTaskHistoryId) === String(item.id || item.at);
         const taskId = attr(String(item.id || item.at));
-        return `<div class="bs-card"><button class="bs-row" data-upkeep-toggle-task-history="${taskId}" aria-expanded="${expanded}" aria-controls="task-history-detail-${taskId}"><span><b>${escapeHtml(item.name)}</b><small>Work completed by ${escapeHtml(item.who || 'Member')}</small></span></button>${expanded ? `<div class="bs-more" id="task-history-detail-${taskId}"><div class="bs-line"><span>Completed by</span><b>${escapeHtml(item.who || 'Member')}</b></div><div class="bs-line"><span>Completed on</span><b>${time}</b></div>${item.for ? `<div class="bs-line"><span>For</span><b>${escapeHtml(item.for)}</b></div>` : ''}</div>` : ''}</div>`;
+        return `<div class="bs-card"><button class="bs-row" data-upkeep-toggle-task-history="${taskId}" aria-expanded="${expanded}" aria-controls="task-history-detail-${taskId}"><span><b>${escapeHtml(item.name)}</b><small>Work completed by ${escapeHtml(item.who || 'Member')}</small></span></button>${expanded ? `<div class="bs-more" id="task-history-detail-${taskId}"><div class="bs-line"><span>Completed by</span><b>${escapeHtml(item.who || 'Member')}</b></div><div class="bs-line"><span>Completed on</span><b>${time}</b></div>${item.for ? `<div class="bs-line"><span>For</span><b>${escapeHtml(item.for)}</b></div>` : ''}<div class="save-row"><button type="button" class="secondary" data-clear-history="task" data-clear-key="${attr(taskHistKey(item))}">Clear</button></div></div>` : ''}</div>`;
       }
       const currentPhone = item.seq[item.turn] || item.seq[0];
       const nextPhone = item.seq.length ? item.seq[(item.turn + 1) % item.seq.length] : '';
@@ -628,8 +654,24 @@
       : taskHistoryView ? 'Completed tasks will appear here.'
       : isBills ? allBillsView ? 'No bills have been added yet.' : 'No bills in this PG / Mess yet.'
         : 'No tasks have been added yet.';
-    workspace.innerHTML = `<div class="bs"><div class="bs-bar"><button class="bs-back" id="sharedListBack">\u2190</button><h1>${title}</h1></div>${tabs}${list || `<div class="empty-note">${empty}</div>`}</div>`;
+    const clearAllBtn = (historyView || taskHistoryView) && entries.length
+      ? `<div class="save-row" style="margin:0 0 12px"><button type="button" class="secondary" data-clear-all-history="${historyView ? 'bill' : 'task'}">Clear History</button></div>`
+      : '';
+    workspace.innerHTML = `<div class="bs"><div class="bs-bar"><button class="bs-back" id="sharedListBack">\u2190</button><h1>${title}</h1></div>${tabs}${clearAllBtn}${list || `<div class="empty-note">${empty}</div>`}</div>`;
     $('sharedListBack').onclick = () => historyView ? renderSharedList('bills', billHistoryReturnView) : goHome();
+    workspace.querySelector('[data-clear-all-history]')?.addEventListener('click', buttonEvent => {
+      const type = buttonEvent.currentTarget.dataset.clearAllHistory;
+      const keys = entries.map(item => type === 'bill' ? billHistKey(item) : taskHistKey(item));
+      hideHistoryItems(type, keys);
+      renderSharedList(page, view);
+      toast('History cleared.');
+    });
+    workspace.querySelectorAll('[data-clear-history]').forEach(btn => btn.addEventListener('click', event => {
+      event.stopPropagation();
+      hideHistoryItems(btn.dataset.clearHistory, btn.dataset.clearKey);
+      renderSharedList(page, view);
+      toast('Removed from your history.');
+    }));
     workspace.querySelectorAll('[data-upkeep-toggle-history-bill], [data-upkeep-toggle-history-payment]').forEach(button => button.addEventListener('click', () => {
       const billId = button.dataset.upkeepToggleHistoryBill;
       const paymentId = button.dataset.upkeepToggleHistoryPayment;
@@ -1009,8 +1051,11 @@
     // Keep a delegated Bazaar in My Delegation until the recipient accepts it.
     // Like task handovers, the sender must not retain active Done/Handover actions.
     const myBazaar = mealFlow.phase === 'bazaar' && ownerId === me && !mealFlow.handoverById && !mealFlow.handoverToId;
+    const hiddenMeal = getHiddenHistory();
+    const visibleMealHistory = (mealFlow.mealHistory || []).filter(item => !hiddenMeal.meal.includes(`meal:${item.id || item.createdAt}`));
+    const visibleBazaarHistory = (mealFlow.bazaarHistory || []).filter(item => !hiddenMeal.bazaar.includes(`bazaar:${item.id}`));
     const mealsByDate = new Map();
-    mealFlow.mealHistory.forEach(item => {
+    visibleMealHistory.forEach(item => {
       const date = new Date(Number(item.createdAt)).toLocaleDateString('en-CA');
       if (!mealsByDate.has(date)) mealsByDate.set(date, new Map());
       const dayMembers = mealsByDate.get(date);
@@ -1027,13 +1072,13 @@
         return `<div class="meal-history-person"><button class="meal-history-summary" data-meal-history-person="${attr(key)}" aria-expanded="${expanded}"><span><b>${escapeHtml(memberName)}</b><small>${escapeHtml(preview)}</small></span><b class="meal-history-chevron">${expanded ? '-' : '+'}</b></button>${expanded ? ['Lunch', 'Dinner'].map(slot => {
           const slotMeals = meals.filter(item => item.slot === slot).sort((a, b) => Number(b.createdAt) - Number(a.createdAt));
           if (!slotMeals.length) return '';
-          return `<div class="meal-history-slot"><b>${slot}</b>${slotMeals.map(item => `<div class="meal-history-entry"><div class="bs-line"><span>Date and time</span><b>${mealDateTime(item.createdAt)}</b></div><div class="bs-line"><span>Members</span><b>${Number(item.count)}</b></div><div class="bs-line"><span>Menu</span><b>${escapeHtml(item.menu)}</b></div><div class="bs-line meal-history-next"><span>Next meal by</span><b>${escapeHtml(item.nextMemberName || '—')}</b></div></div>`).join('')}</div>`;
+          return `<div class="meal-history-slot"><b>${slot}</b>${slotMeals.map(item => `<div class="meal-history-entry"><div class="bs-line"><span>Date and time</span><b>${mealDateTime(item.createdAt)}</b></div><div class="bs-line"><span>Members</span><b>${Number(item.count)}</b></div><div class="bs-line"><span>Menu</span><b>${escapeHtml(item.menu)}</b></div><div class="bs-line meal-history-next"><span>Next meal by</span><b>${escapeHtml(item.nextMemberName || '—')}</b></div><div class="save-row"><button type="button" class="secondary" data-clear-meal-history="${attr(`meal:${item.id || item.createdAt}`)}">Clear</button></div></div>`).join('')}</div>`;
         }).join('') : ''}</div>`;
       }).join('')}</div></article>`).join('')
-      : mealFlow.bazaarHistory.map(item => {
+      : visibleBazaarHistory.map(item => {
         const expanded = String(expandedBazaarHistoryId) === String(item.id);
         const preview = item.items?.[0] ? `${item.items[0].name}, ${Number(item.items[0].amount)} ${item.items[0].unit}` : 'Bazaar details';
-        return `<article class="bs-card bazaar-history-card"><button class="bazaar-history-summary" data-bazaar-history-id="${attr(String(item.id))}" aria-expanded="${expanded}"><span><b>${escapeHtml(item.memberName)}${item.for ? ` (for ${escapeHtml(item.for)})` : ''}</b><small>${mealDateTime(item.completedAt)} · ${escapeHtml(preview)}</small></span><b class="meal-history-chevron">${expanded ? '-' : '+'}</b></button>${expanded ? `<div class="bs-more">${item.items.map(row => `<div class="bs-line"><span>${escapeHtml(row.name)}, ${Number(row.amount)} ${escapeHtml(row.unit)}</span><b>${String.fromCharCode(8377)}${Number(row.price).toFixed(2)}</b></div>`).join('')}<div class="bs-line bazaar-history-total"><b>Total amount</b><b>${String.fromCharCode(8377)}${Number(item.total).toFixed(2)}</b></div><div class="bs-line bazaar-history-next"><b>Next bazaar</b><b>${escapeHtml(item.nextMemberName || '—')}</b></div></div>` : ''}</article>`;
+        return `<article class="bs-card bazaar-history-card"><button class="bazaar-history-summary" data-bazaar-history-id="${attr(String(item.id))}" aria-expanded="${expanded}"><span><b>${escapeHtml(item.memberName)}${item.for ? ` (for ${escapeHtml(item.for)})` : ''}</b><small>${mealDateTime(item.completedAt)} · ${escapeHtml(preview)}</small></span><b class="meal-history-chevron">${expanded ? '-' : '+'}</b></button>${expanded ? `<div class="bs-more">${item.items.map(row => `<div class="bs-line"><span>${escapeHtml(row.name)}, ${Number(row.amount)} ${escapeHtml(row.unit)}</span><b>${String.fromCharCode(8377)}${Number(row.price).toFixed(2)}</b></div>`).join('')}<div class="bs-line bazaar-history-total"><b>Total amount</b><b>${String.fromCharCode(8377)}${Number(item.total).toFixed(2)}</b></div><div class="bs-line bazaar-history-next"><b>Next bazaar</b><b>${escapeHtml(item.nextMemberName || '—')}</b></div><div class="save-row"><button type="button" class="secondary" data-clear-bazaar-history="${attr(`bazaar:${item.id}`)}">Clear</button></div></div>` : ''}</article>`;
       }).join('');
     const todayItems = mealDayState?.bazaar?.items || [];
     const total = todayItems.reduce((sum, item) => sum + Number(item.price || 0), 0);
@@ -1071,10 +1116,10 @@
       ? `${sectionTabs}${mealTabs}${sequenceRows}`
       : mealView === 'meal-add'
         ? `${sectionTabs}${mealTabs}<p>Meal turn: <b>${escapeHtml(currentTurn?.name || 'No member assigned')}</b>. Add Lunch and Dinner before the Bazaar turn starts.</p>${mealStatus}${canAddMeal && mealSlotOptions.length ? `<div class="field"><label>Lunch or Dinner</label><select id="mealSlot"><option value="">Select</option>${mealSlotOptions.map(slot => `<option>${slot}</option>`).join('')}</select></div><div class="field"><label>Number of members for Lunch or Dinner</label><input id="mealCount" type="number" min="1" step="1"></div><div class="field"><label>Lunch or Dinner menu</label><textarea id="mealMenu" maxlength="120"></textarea></div><button class="primary" data-meal-submit>Submit</button>` : mealFlow.phase === 'bazaar' ? `<div class="empty-note">Lunch and Dinner are added. Today Your Bazaar is assigned to ${escapeHtml(memberNames.get(ownerId) || currentUser.name)}.</div>` : '<div class="empty-note">Meal form opens when it is your turn.</div>'}`
-        : mealView === 'meal-history' ? `${sectionTabs}${mealTabs}<p>Next member to add a meal and do the Bazaar: <b>${escapeHtml(currentTurn?.name || 'No member assigned')}</b></p>${historyRows || '<div class="empty-note">No meal history yet.</div>'}`
+        : mealView === 'meal-history' ? `${sectionTabs}${mealTabs}<p>Next member to add a meal and do the Bazaar: <b>${escapeHtml(currentTurn?.name || 'No member assigned')}</b></p>${visibleMealHistory.length ? '<div class="save-row" style="margin:0 0 12px"><button type="button" class="secondary" data-clear-all-meal-history>Clear History</button></div>' : ''}${historyRows || '<div class="empty-note">No meal history yet.</div>'}`
           : mealView === 'bazaar' ? `${sectionTabs}${bazaarTabs}${mealFlow.phase === 'bazaar' ? `<p>Today Your Bazaar: <b>${escapeHtml(memberNames.get(ownerId) || 'Assigned member')}</b></p>${myBazaar ? '<button class="bs-done" data-meal-view="bazaar-add">Bazaar Done</button>' : ''}${pendingForMe ? '<button class="bs-done" data-meal-accept>Accept Bazaar Handover</button>' : ''}` : `<p>Next meal and Bazaar turn: <b>${escapeHtml(currentTurn?.name || 'No member assigned')}</b></p>`}`
             : mealView === 'bazaar-add' ? `${sectionTabs}${bazaarTabs}${bazaarList}`
-            : mealView === 'bazaar-history' ? `${sectionTabs}${bazaarTabs}${historyRows || '<div class="empty-note">No bazaar history yet.</div>'}`
+            : mealView === 'bazaar-history' ? `${sectionTabs}${bazaarTabs}${visibleBazaarHistory.length ? '<div class="save-row" style="margin:0 0 12px"><button type="button" class="secondary" data-clear-all-bazaar-history>Clear History</button></div>' : ''}${historyRows || '<div class="empty-note">No bazaar history yet.</div>'}`
               : mealView === 'your-bazaar' ? `<h2>Today Your Bazaar</h2>${myBazaar ? `<div class="bs-card"><div class="bs-more"><b>Today Your Bazaar</b><p>Your turn</p><button class="bs-done" data-meal-view="bazaar-add">Bazaar Done</button><button class="bs-done bs-alt" data-bazaar-handover>Bazaar Handover</button></div></div>` : `<div class="empty-note">${pendingForMe ? 'Accept the Bazaar handover in My Undertaking.' : 'It is not your Bazaar turn.'}</div>`}` : '';
     pageShell(mealView === 'your-bazaar' ? 'Your Bazaar' : 'Meal System', '', `<div class="bs">${content}</div>`);
     $('contentPage').classList.add('bsw');
@@ -1089,6 +1134,28 @@
       const id = button.dataset.bazaarHistoryId;
       expandedBazaarHistoryId = String(expandedBazaarHistoryId) === String(id) ? null : id;
       renderMealPage('bazaar-history');
+    }));
+    $('contentPage').querySelector('[data-clear-all-meal-history]')?.addEventListener('click', () => {
+      hideHistoryItems('meal', visibleMealHistory.map(item => `meal:${item.id || item.createdAt}`));
+      renderMealPage('meal-history');
+      toast('Meal history cleared.');
+    });
+    $('contentPage').querySelectorAll('[data-clear-meal-history]').forEach(button => button.addEventListener('click', event => {
+      event.stopPropagation();
+      hideHistoryItems('meal', button.dataset.clearMealHistory);
+      renderMealPage('meal-history');
+      toast('Removed from your history.');
+    }));
+    $('contentPage').querySelector('[data-clear-all-bazaar-history]')?.addEventListener('click', () => {
+      hideHistoryItems('bazaar', visibleBazaarHistory.map(item => `bazaar:${item.id}`));
+      renderMealPage('bazaar-history');
+      toast('Bazaar history cleared.');
+    });
+    $('contentPage').querySelectorAll('[data-clear-bazaar-history]').forEach(button => button.addEventListener('click', event => {
+      event.stopPropagation();
+      hideHistoryItems('bazaar', button.dataset.clearBazaarHistory);
+      renderMealPage('bazaar-history');
+      toast('Removed from your history.');
     }));
     $('contentPage').querySelector('[data-meal-submit]')?.addEventListener('click', () => {
       const slot = $('mealSlot').value;

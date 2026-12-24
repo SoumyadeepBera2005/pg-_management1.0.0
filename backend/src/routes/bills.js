@@ -42,12 +42,10 @@ router.post('/', requireAuth, async (req, res, next) => {
     );
     const roomMembers = memberRows.map(member => member.name);
     const requested = Array.isArray(req.body?.seq) ? req.body.seq : (Array.isArray(req.body?.sh) ? req.body.sh : []);
-    const shares = billType === 'ind'
-      ? [...new Set(requested.map(value => String(value || '').trim()).filter(Boolean))]
-      : roomMembers;
+    const shares = [...new Set(requested.map(value => String(value || '').trim()).filter(Boolean))];
     if (!shares.length) {
       await conn.rollback();
-      return res.status(400).json({ error: billType === 'ind' ? 'Select the individual bill payment sequence' : 'Add members before creating a bill' });
+      return res.status(400).json({ error: billType === 'ind' ? 'Select the individual bill payment sequence' : 'Select at least one member' });
     }
     if (shares.some(member => !roomMembers.includes(member))) {
       await conn.rollback();
@@ -67,7 +65,7 @@ router.post('/', requireAuth, async (req, res, next) => {
         sequenceOrder,
       ]);
     }
-    await addNotification(conn, req.auth.roomId, `New bill: ${title} – ${formatMoney(amount)}`, shares);
+    await addNotification(conn, req.auth.roomId, `New bill: ${title} ï¿½ ${formatMoney(amount)}`, shares);
     await conn.commit();
 
     const notice = {
@@ -75,7 +73,7 @@ router.post('/', requireAuth, async (req, res, next) => {
       body: `${title} - ${formatMoney(amount)}`,
       url: '/?page=bills',
     };
-    for (const member of shares) sendPushToMember(conn, req.auth.roomId, member, notice).catch(() => {});
+    for (const member of shares) sendPushToMember(pool, req.auth.roomId, member, notice).catch(() => {});
 
     return res.status(201).json(await getBillsSnapshot(conn, req.auth.roomId));
   } catch (err) {
@@ -86,7 +84,7 @@ router.post('/', requireAuth, async (req, res, next) => {
   }
 });
 
-router.patch('/:id', requireAuth, requireAdmin, async (req, res, next) => {
+router.patch('/:id', requireAuth, async (req, res, next) => {
   const billId = Number(req.params.id);
   const title = String(req.body?.title || '').trim();
   const amount = Number(req.body?.amount);
@@ -108,6 +106,10 @@ router.patch('/:id', requireAuth, requireAdmin, async (req, res, next) => {
       return res.status(404).json({ error: 'Bill not found' });
     }
     const existing = rows[0];
+    if (String(existing.created_by_name || '').toLowerCase() !== String(req.auth.memberName || '').toLowerCase()) {
+      await conn.rollback();
+      return res.status(403).json({ error: 'Only the member who added this bill can edit it.' });
+    }
     const [oldShareRows] = await conn.query(
       'SELECT member_name, paid_at, sequence_order FROM bill_shares WHERE bill_id = ? ORDER BY sequence_order ASC, member_name ASC',
       [billId]
@@ -122,11 +124,9 @@ router.patch('/:id', requireAuth, requireAdmin, async (req, res, next) => {
     );
     const roomMembers = memberRows.map(member => member.name);
     const requested = Array.isArray(req.body?.seq) ? req.body.seq : [];
-    const shares = billType === 'ind'
-      ? (requested.length
-        ? [...new Set(requested.map(value => String(value || '').trim()).filter(Boolean))]
-        : existing.bill_type === 'ind' ? oldShareRows.map(share => share.member_name) : roomMembers)
-      : roomMembers;
+    const shares = requested.length
+      ? [...new Set(requested.map(value => String(value || '').trim()).filter(Boolean))]
+      : oldShareRows.map(share => share.member_name);
     if (!shares.length) {
       await conn.rollback();
       return res.status(400).json({ error: 'No active members are available for this bill.' });
@@ -176,16 +176,20 @@ router.patch('/:id', requireAuth, requireAdmin, async (req, res, next) => {
   }
 });
 
-router.delete('/:id', requireAuth, requireAdmin, async (req, res, next) => {
+router.delete('/:id', requireAuth, async (req, res, next) => {
   const billId = Number(req.params.id);
   let conn;
   try {
     conn = await pool.getConnection();
     await conn.beginTransaction();
-    const [rows] = await conn.query('SELECT id, last_at FROM bills WHERE id = ? AND room_id = ? FOR UPDATE', [billId, req.auth.roomId]);
+    const [rows] = await conn.query('SELECT id, last_at, created_by_name FROM bills WHERE id = ? AND room_id = ? FOR UPDATE', [billId, req.auth.roomId]);
     if (!rows.length) {
       await conn.rollback();
       return res.status(404).json({ error: 'Bill not found' });
+    }
+    if (String(rows[0].created_by_name || '').toLowerCase() !== String(req.auth.memberName || '').toLowerCase()) {
+      await conn.rollback();
+      return res.status(403).json({ error: 'Only the member who added this bill can delete it.' });
     }
     const [shares] = await conn.query('SELECT paid_at FROM bill_shares WHERE bill_id = ?', [billId]);
     if (rows[0].last_at != null || shares.some(share => share.paid_at != null)) {
