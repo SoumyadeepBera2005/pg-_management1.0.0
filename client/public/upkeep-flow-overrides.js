@@ -1458,7 +1458,7 @@
     if (page === 'report') {
       reportsLoaded = false;
       reportsOnMe = [];
-      reportDraft = { targetPhone: '', subject: '', reason: '' };
+      reportDraft = { targetPhones: [], subject: '', reason: '' };
       renderReportPage('add');
       return;
     }
