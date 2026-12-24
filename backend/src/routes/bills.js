@@ -123,7 +123,7 @@ router.patch('/:id', requireAuth, async (req, res, next) => {
       [req.auth.roomId]
     );
     const roomMembers = memberRows.map(member => member.name);
-    const requested = Array.isArray(req.body?.seq) ? req.body.seq : [];
+    const requested = Array.isArray(req.body?.seq) ? req.body.seq : (Array.isArray(req.body?.sh) ? req.body.sh : []);
     const shares = requested.length
       ? [...new Set(requested.map(value => String(value || '').trim()).filter(Boolean))]
       : oldShareRows.map(share => share.member_name);
@@ -284,9 +284,9 @@ router.post('/:id/pay', requireAuth, async (req, res, next) => {
     const allPaid = shareRows.every((share) => share.member_name === me || share.paid_at != null);
     if (allPaid) {
       await conn.query('UPDATE bills SET paid_by = ?, paid_at = ? WHERE id = ?', [me, ts, billId]);
-      await addNotification(conn, req.auth.roomId, `Bill completed: ${bill.title}`);
+      await addNotification(conn, req.auth.roomId, `Bill completed: ${bill.title}`, shares);
     } else {
-      await addNotification(conn, req.auth.roomId, `${me} paid ${bill.title} (${formatMoney(paymentAmount)})`);
+      await addNotification(conn, req.auth.roomId, `${me} paid ${bill.title} (${formatMoney(paymentAmount)})`, shares);
     }
     await conn.commit();
     return res.json(await getBillsSnapshot(conn, req.auth.roomId));

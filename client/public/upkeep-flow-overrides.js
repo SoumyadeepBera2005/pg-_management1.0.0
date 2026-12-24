@@ -18,6 +18,10 @@
   const dbKey = 'upkeep_app_community_v3';
   let memberRefreshTimer = null;
   let editingBillId = null;
+  let editingBillName = '';
+  let editingBillAmount = '';
+  let editingBillType = 'sh';
+  let editingBillMembers = [];
   let expandedBillId = null;
   let expandedHistoryBillId = null;
   let editingTaskId = null;
@@ -605,7 +609,11 @@
           ? `<button class="bs-row" data-upkeep-toggle-bill="${attr(String(item.id))}" aria-expanded="${expanded}" aria-controls="bill-detail-${attr(String(item.id))}"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span><span class="bs-amt">\u20b9${amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</span></button>`
           : `<div class="bs-row"><span><b>${escapeHtml(item.name)}</b><small>${status}</small></span><span class="bs-amt">\u20b9${amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>`;
         const details = item.type === 'individual' ? individualDetails : sharedDetails;
-        return `<div class="bs-card">${summary}${allBillsView && expanded ? `<div class="bs-more" id="bill-detail-${attr(String(item.id))}">${details}</div>` : ''}${due && !allBillsView ? `<button class="bs-done" data-upkeep-pay-bill="${attr(String(item.id))}">Payment Done</button>` : ''}${canRebill ? `<button class="bs-done bs-alt" data-upkeep-rebill-bill="${attr(String(item.id))}">Rebill</button>` : ''}${String(item.by || '').toLowerCase() === String(currentUser.name || '').toLowerCase() && allBillsView ? `<div class="save-row"><button class="secondary" data-upkeep-edit-bill="${attr(String(item.id))}" ${locked ? 'disabled title="Locked after first payment"' : ''}>Edit</button><button class="secondary" data-upkeep-delete-bill="${attr(String(item.id))}" ${locked ? 'disabled title="Locked after first payment"' : ''}>Delete</button></div>` : ''}${editing ? `<div class="card"><div class="field"><label>Bill name</label><input id="editBillName" maxlength="160" value="${attr(item.name)}"></div><div class="field"><label>Total amount</label><input id="editBillAmount" type="number" min="0.01" step="0.01" value="${Number(item.total)}"></div><div class="field"><label>Bill type</label><select id="editBillType"><option value="sh" ${item.type === 'shared' ? 'selected' : ''}>Shared</option><option value="ind" ${item.type === 'ind' ? 'selected' : ''}>Individual</option></select></div><div class="save-row"><button class="secondary" data-upkeep-cancel-edit>Cancel</button><button class="save-btn" data-upkeep-save-edit="${attr(String(item.id))}">Save</button></div></div>` : ''}</div>`;
+        const billEditorMembers = communityMembers().map(member => {
+          const order = editingBillMembers.indexOf(member.phone);
+          return `<button type="button" class="${order >= 0 ? 'on' : ''}" data-upkeep-edit-bill-member="${attr(member.phone)}">${order >= 0 ? (editingBillType === 'sh' ? '✓ ' : `${order + 1}. `) : ''}${escapeHtml(member.name)}</button>`;
+        }).join('');
+        return `<div class="bs-card">${summary}${allBillsView && expanded ? `<div class="bs-more" id="bill-detail-${attr(String(item.id))}">${details}</div>` : ''}${due && !allBillsView ? `<button class="bs-done" data-upkeep-pay-bill="${attr(String(item.id))}">Payment Done</button>` : ''}${canRebill ? `<button class="bs-done bs-alt" data-upkeep-rebill-bill="${attr(String(item.id))}">Rebill</button>` : ''}${String(item.by || '').toLowerCase() === String(currentUser.name || '').toLowerCase() && allBillsView ? `<div class="save-row"><button class="secondary" data-upkeep-edit-bill="${attr(String(item.id))}" ${locked ? 'disabled title="Locked after first payment"' : ''}>Edit</button><button class="secondary" data-upkeep-delete-bill="${attr(String(item.id))}" ${locked ? 'disabled title="Locked after first payment"' : ''}>Delete</button></div>` : ''}${editing ? `<div class="card"><div class="field"><label>Bill name</label><input id="editBillName" maxlength="160" value="${attr(editingBillName)}"></div><div class="field"><label>Total amount</label><input id="editBillAmount" type="number" min="0.01" step="0.01" value="${attr(editingBillAmount)}"></div><div class="field"><label>Bill type</label><select id="editBillType"><option value="sh" ${editingBillType === 'sh' ? 'selected' : ''}>Shared</option><option value="ind" ${editingBillType === 'ind' ? 'selected' : ''}>Individual</option></select></div><label>${editingBillType === 'sh' ? 'Who shares this bill?' : 'Payment sequence: tap members in order'}</label><div class="bs-chips">${billEditorMembers}</div><div class="save-row"><button class="secondary" data-upkeep-cancel-edit>Cancel</button><button class="save-btn" data-upkeep-save-edit="${attr(String(item.id))}">Save</button></div></div>` : ''}</div>`;
       }
       if (taskHistoryView) {
         const time = new Date(item.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -1727,20 +1735,38 @@
       return;
     }
     const editBill = event.target.closest('[data-upkeep-edit-bill]');
+    const editBillMember = event.target.closest('[data-upkeep-edit-bill-member]');
     const deleteBill = event.target.closest('[data-upkeep-delete-bill]');
     const saveBill = event.target.closest('[data-upkeep-save-edit]');
     const cancelBillEdit = event.target.closest('[data-upkeep-cancel-edit]');
-    if (editBill || deleteBill || saveBill || cancelBillEdit) {
+    if (editBill || editBillMember || deleteBill || saveBill || cancelBillEdit) {
       event.preventDefault();
       event.stopImmediatePropagation();
       if (cancelBillEdit) {
         editingBillId = null;
+        editingBillMembers = [];
         renderSharedList('bills', 'all');
         return;
       }
       if (editBill) {
+        const bill = (syncedBillData?.bills || []).find(b => String(b.id) === String(editBill.dataset.upkeepEditBill));
         editingBillId = editBill.dataset.upkeepEditBill;
         expandedBillId = editingBillId;
+        editingBillName = bill?.name || '';
+        editingBillAmount = bill ? String(bill.total) : '';
+        editingBillType = bill?.type === 'individual' ? 'ind' : 'sh';
+        editingBillMembers = (bill?.members || []).slice();
+        renderSharedList('bills', 'all');
+        return;
+      }
+      if (editBillMember) {
+        editingBillName = $('editBillName')?.value ?? editingBillName;
+        editingBillAmount = $('editBillAmount')?.value ?? editingBillAmount;
+        editingBillType = $('editBillType')?.value || editingBillType;
+        const phone = editBillMember.dataset.upkeepEditBillMember;
+        const idx = editingBillMembers.indexOf(phone);
+        if (idx >= 0) editingBillMembers.splice(idx, 1);
+        else editingBillMembers.push(phone);
         renderSharedList('bills', 'all');
         return;
       }
@@ -1753,15 +1779,19 @@
         } else {
           const title = $('editBillName').value.trim();
           const amount = Number($('editBillAmount').value);
+          const type = $('editBillType').value;
+          const members = editingBillMembers.map(phone => communityMembers().find(member => member.phone === phone)?.name).filter(Boolean);
           if (!title || !(amount > 0)) throw new Error('Enter a bill name and positive amount.');
+          if (!members.length) throw new Error('Select at least one member.');
           response = await fetch(apiUrl(`/api/bills/${encodeURIComponent(billId)}`), {
             method: 'PATCH', headers: apiHeaders(),
-            body: JSON.stringify({ title, amount, type: $('editBillType').value }),
+            body: JSON.stringify({ title, amount, type, seq: members, sh: members }),
           });
         }
         const state = await response.json();
         if (!response.ok) throw new Error(state.error || 'Could not update this bill.');
         editingBillId = null;
+        editingBillMembers = [];
         applyBillsState(state);
         renderSharedList('bills', 'all');
       } catch (error) {
