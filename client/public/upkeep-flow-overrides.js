@@ -630,13 +630,15 @@
         ? `Current turn: ${escapeHtml(currentName)} \u00b7 Next turn: ${escapeHtml(nextName)} \u00b7 handed over to ${escapeHtml(item.handoverToName || 'member')}`
         : item.handoverStatus === 'draft'
           ? `Current turn: ${escapeHtml(currentName)} \u00b7 Next turn: ${escapeHtml(nextName)} \u00b7 handover in progress`
-          : due
-            ? `Current turn: You \u00b7 Next turn: ${escapeHtml(nextName)}`
-            : `Current turn: ${escapeHtml(currentName)} \u00b7 Next turn: ${escapeHtml(nextName)}`;
+          : allTasksView
+            ? `Current turn: ${escapeHtml(currentName)}`
+            : due
+              ? `Current turn: You \u00b7 Next turn: ${escapeHtml(nextName)}`
+              : `Current turn: ${escapeHtml(currentName)} \u00b7 Next turn: ${escapeHtml(nextName)}`;
       if (allTasksView) {
         const started = Boolean(item.last?.t || item.handoverStatus || Object.values(item.done || {}).some(Boolean));
         const editing = String(editingTaskId) === String(item.id);
-        const taskDetails = `<div class="bs-more"><div class="bs-line"><span>Current turn</span><b>${escapeHtml(currentName)}</b></div><div class="bs-line"><span>Next turn</span><b>${escapeHtml(nextName)}</b></div><div class="bs-line"><span>Assigned sequence</span><b>${item.seq.map((phone, index) => `${index + 1}. ${escapeHtml(item.names?.[phone] || 'Member')}`).join('<br>')}</b></div><div class="bs-line"><span>Status</span><b>${started ? 'Started' : 'Not started'}</b></div><div class="bs-line"><span>Added by</span><b>${escapeHtml(item.createdByName || 'Member')}</b></div></div>`;
+        const taskDetails = `<div class="bs-more"><div class="bs-line"><span>Added by</span><b>${escapeHtml(item.createdByName || 'Member')}</b></div><div class="bs-line"><span>Status</span><b>${started ? 'Started' : 'Not started'}</b></div>${item.seq.map((phone, index) => `<div class="bs-line"><span class="member-name-value">${index + 1}. ${escapeHtml(item.names?.[phone] || 'Member')}</span><b class="${phone === currentPhone ? 'current-turn' : ''}">${phone === currentPhone ? 'Current turn' : ''}</b></div>`).join('')}${item.last?.t ? `<div class="bs-line"><span>Last completed</span><b>${escapeHtml(item.last.by || 'Member')} \u00b7 ${new Date(item.last.t).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</b></div>` : ''}</div>`;
         const expanded = String(expandedTaskId) === String(item.id);
         const editorMembers = communityMembers().map(member => {
           const order = editingTaskMembers.indexOf(member.phone);
