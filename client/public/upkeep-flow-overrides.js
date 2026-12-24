@@ -1821,7 +1821,7 @@
     });
     const selectedPhones = selectedButtons.map(button => button.dataset.m);
     const selectedNames = selectedPhones.map(phone => members.find(member => member.phone === phone)?.name).filter(Boolean);
-    if (!selectedNames.length && (!isBill || billType === 'ind')) return toast('Select at least one member');
+    if (!selectedNames.length) return toast('Select at least one member');
 
     const submit = isBill ? submitBill : submitTask;
     const originalSubmitLabel = submit.textContent;
