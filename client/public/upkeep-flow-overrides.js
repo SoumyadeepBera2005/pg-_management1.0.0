@@ -1471,6 +1471,62 @@
 
   let breadcrumbs = [{ label: 'Home', route: 'home', state: null }];
   let breadcrumbRenderQueued = false;
+  let handlingPopState = false;
+  let lastPushedSignature = '';
+  const hostWindow = (() => {
+    try {
+      return window.parent && window.parent !== window && window.parent.location?.origin === window.location.origin ? window.parent : window;
+    } catch {
+      return window;
+    }
+  })();
+
+  function navigateToBreadcrumbIndex(index) {
+    if (index < 0 || index >= breadcrumbs.length) return;
+    const target = breadcrumbs[index];
+    breadcrumbs = breadcrumbs.slice(0, index + 1);
+    if (target.route === 'home') {
+      activePageRoute = null;
+      pageBackStack.length = 0;
+      lastPushedSignature = '';
+      originalGoHome();
+      return;
+    }
+    activePageRoute = target.route;
+    if (target.kind === 'meal') renderMealPage(target.view === 'bazaar' ? 'bazaar-add' : target.view || 'meal');
+    else if (target.kind === 'tasks') renderSharedList('mytasks', target.view);
+    else if (target.kind === 'shared') renderSharedList(target.route === 'bill' ? 'bills' : target.route, target.view);
+    else if (target.kind === 'rules') renderRulesPage(target.view);
+    else if (target.kind === 'report') renderReportPage(target.view);
+    else if (target.route === 'your-bazaar') renderMealPage('your-bazaar');
+    else openPage(target.route);
+  }
+
+  hostWindow.addEventListener('popstate', () => {
+    if ($('appScreen')?.style.display === 'none') return;
+    const openOverlay = document.querySelector('.overlay.open');
+    if (openOverlay) {
+      openOverlay.classList.remove('open');
+      hostWindow.history.pushState({ upkeepNav: true }, '');
+      return;
+    }
+    if ($('sidebar')?.classList.contains('open')) {
+      closeDrawer();
+      hostWindow.history.pushState({ upkeepNav: true }, '');
+      return;
+    }
+    if ($('chatWindow') && $('chatWindow').style.display !== 'none') {
+      $('chatWindow').style.display = 'none';
+      hostWindow.history.pushState({ upkeepNav: true }, '');
+      return;
+    }
+    const contentVisible = $('contentPage')?.style.display !== 'none' && $('homePage')?.style.display === 'none';
+    if (contentVisible && breadcrumbs.length > 1) {
+      handlingPopState = true;
+      navigateToBreadcrumbIndex(breadcrumbs.length - 2);
+      queueMicrotask(() => { handlingPopState = false; });
+    }
+  });
   function visiblePageTitle() {
     return $('contentPage')?.querySelector('.bs-bar h1')?.textContent.trim()
       || $('contentPage')?.querySelector('.page-heading')?.textContent.trim() || '';
@@ -1551,25 +1607,16 @@
     nav.innerHTML = navHtml;
     nav.dataset.signature = navSignature;
     fitBreadcrumbText(nav);
+    if (!handlingPopState && breadcrumbs.length > 1 && navSignature !== lastPushedSignature) {
+      lastPushedSignature = navSignature;
+      try { hostWindow.history.pushState({ upkeepNav: true, sig: navSignature }, ''); } catch { /* ignore */ }
+    } else if (handlingPopState) {
+      lastPushedSignature = breadcrumbs.length > 1 ? navSignature : '';
+    }
     nav.querySelectorAll('[data-breadcrumb-index]').forEach(button => button.addEventListener('click', () => {
       const index = Number(button.dataset.breadcrumbIndex);
       if (index >= breadcrumbs.length - 1) return;
-      const target = breadcrumbs[index];
-      breadcrumbs = breadcrumbs.slice(0, index + 1);
-      if (target.route === 'home') {
-        activePageRoute = null;
-        pageBackStack.length = 0;
-        originalGoHome();
-        return;
-      }
-      activePageRoute = target.route;
-      if (target.kind === 'meal') renderMealPage(target.view === 'bazaar' ? 'bazaar-add' : target.view || 'meal');
-      else if (target.kind === 'tasks') renderSharedList('mytasks', target.view);
-      else if (target.kind === 'shared') renderSharedList(target.route === 'bill' ? 'bills' : target.route, target.view);
-      else if (target.kind === 'rules') renderRulesPage(target.view);
-      else if (target.kind === 'report') renderReportPage(target.view);
-      else if (target.route === 'your-bazaar') renderMealPage('your-bazaar');
-      else openPage(target.route);
+      navigateToBreadcrumbIndex(index);
     }));
   }
   const breadcrumbObserver = new MutationObserver(() => {
