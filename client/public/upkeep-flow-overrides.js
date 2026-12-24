@@ -1491,7 +1491,7 @@
   let breadcrumbRenderQueued = false;
   let handlingPopState = false;
   let ignorePopState = false;
-  let hasBackGuard = false;
+  let pushedHistoryCount = 0;
   let lastPushedSignature = '';
   const hostWindow = (() => {
     try {
@@ -1501,19 +1501,20 @@
     }
   })();
 
-  function ensureBackGuard() {
-    if (hasBackGuard) return;
+  function pushHostHistory(stateObj) {
     try {
-      hostWindow.history.pushState({ upkeepGuard: true }, '');
-      hasBackGuard = true;
+      hostWindow.history.pushState(stateObj, '');
+      pushedHistoryCount++;
     } catch { /* ignore */ }
   }
 
   function resetHistoryToHome() {
-    if (!handlingPopState && hasBackGuard) {
-      hasBackGuard = false;
+    if (!handlingPopState && pushedHistoryCount > 0) {
+      const steps = pushedHistoryCount;
+      pushedHistoryCount = 0;
       ignorePopState = true;
-      try { hostWindow.history.back(); } catch { ignorePopState = false; }
+      setTimeout(() => { ignorePopState = false; }, 150);
+      try { hostWindow.history.go(-steps); } catch { ignorePopState = false; }
     }
   }
 
@@ -1541,7 +1542,7 @@
 
   $('chatBubble')?.addEventListener('click', () => {
     if ($('chatWindow') && $('chatWindow').style.display !== 'none') {
-      ensureBackGuard();
+      pushHostHistory({ upkeepChat: true });
     }
   });
 
@@ -1550,23 +1551,31 @@
       ignorePopState = false;
       return;
     }
-    hasBackGuard = false;
+    if (pushedHistoryCount > 0) pushedHistoryCount--;
     if ($('appScreen')?.style.display === 'none') return;
     const openOverlay = document.querySelector('.overlay.open');
     if (openOverlay) {
       openOverlay.classList.remove('open');
-      if ($('contentPage')?.style.display !== 'none') ensureBackGuard();
+      if (pushedHistoryCount === 0 && $('contentPage')?.style.display !== 'none') {
+        handlingPopState = true;
+        navigateToBreadcrumbIndex(0);
+        setTimeout(() => { handlingPopState = false; }, 0);
+      }
       return;
     }
     if ($('sidebar')?.classList.contains('open')) {
       closeDrawer();
-      if ($('contentPage')?.style.display !== 'none') ensureBackGuard();
+      if (pushedHistoryCount === 0 && $('contentPage')?.style.display !== 'none') {
+        handlingPopState = true;
+        navigateToBreadcrumbIndex(0);
+        setTimeout(() => { handlingPopState = false; }, 0);
+      }
       return;
     }
     if ($('chatWindow') && $('chatWindow').style.display !== 'none') {
       $('chatWindow').style.display = 'none';
       document.documentElement.classList.remove('chat-open');
-      if ($('contentPage')?.style.display !== 'none') {
+      if ($('contentPage')?.style.display !== 'none' && pushedHistoryCount === 0) {
         handlingPopState = true;
         navigateToBreadcrumbIndex(0);
         setTimeout(() => { handlingPopState = false; }, 0);
@@ -1576,10 +1585,10 @@
     const contentVisible = $('contentPage')?.style.display !== 'none' && $('homePage')?.style.display === 'none';
     if (contentVisible) {
       handlingPopState = true;
-      let targetIndex = Math.max(0, breadcrumbs.length - 2);
+      let targetIndex = pushedHistoryCount === 0 ? 0 : Math.max(0, breadcrumbs.length - 2);
       const target = breadcrumbs[targetIndex];
       const current = breadcrumbs[breadcrumbs.length - 1];
-      if (target && !target.kind && target.route === current?.route) {
+      if (targetIndex > 0 && target && !target.kind && target.route === current?.route) {
         const isDefaultTab =
           (current.kind === 'shared' && (current.view === 'all' || current.view === 'mine')) ||
           (current.kind === 'tasks' && current.view === 'all') ||
@@ -1588,7 +1597,6 @@
         if (isDefaultTab) targetIndex = 0;
       }
       navigateToBreadcrumbIndex(targetIndex);
-      if (targetIndex > 0) ensureBackGuard();
       setTimeout(() => { handlingPopState = false; }, 0);
     }
   });
@@ -1674,7 +1682,7 @@
     fitBreadcrumbText(nav);
     if (!handlingPopState && breadcrumbs.length > 1 && navSignature !== lastPushedSignature) {
       lastPushedSignature = navSignature;
-      ensureBackGuard();
+      pushHostHistory({ upkeepNav: true, sig: navSignature });
     } else if (handlingPopState) {
       lastPushedSignature = breadcrumbs.length > 1 ? navSignature : '';
     }
