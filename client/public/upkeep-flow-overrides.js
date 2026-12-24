@@ -934,7 +934,7 @@
       const isOutgoing = report.direction === 'outgoing';
       const arrow = isOutgoing
         ? '<span style="display:inline-block;transform:rotate(-25deg);color:#087fa5;font-weight:900;font-size:15px;line-height:1;flex:0 0 auto" title="Sent by you">&#8593;</span>'
-        : '<span style="display:inline-block;color:#c43c35;font-weight:900;font-size:15px;line-height:1;flex:0 0 auto" title="Reported to you">&#8595;</span>';
+        : '<span style="display:inline-block;transform:rotate(-25deg);color:#c43c35;font-weight:900;font-size:15px;line-height:1;flex:0 0 auto" title="Reported to you">&#8595;</span>';
       const metaText = isOutgoing
         ? `Reported to ${escapeHtml(report.reportedName || '')}`
         : `Reported by ${escapeHtml(report.reporterName || '')}`;
