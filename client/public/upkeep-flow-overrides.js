@@ -1502,28 +1502,43 @@
     else openPage(target.route);
   }
 
+  $('chatBubble')?.addEventListener('click', () => {
+    if ($('chatWindow') && $('chatWindow').style.display !== 'none') {
+      try { hostWindow.history.pushState({ upkeepChat: true }, ''); } catch { /* ignore */ }
+    }
+  });
+
   hostWindow.addEventListener('popstate', () => {
     if ($('appScreen')?.style.display === 'none') return;
     const openOverlay = document.querySelector('.overlay.open');
     if (openOverlay) {
       openOverlay.classList.remove('open');
-      hostWindow.history.pushState({ upkeepNav: true }, '');
       return;
     }
     if ($('sidebar')?.classList.contains('open')) {
       closeDrawer();
-      hostWindow.history.pushState({ upkeepNav: true }, '');
       return;
     }
     if ($('chatWindow') && $('chatWindow').style.display !== 'none') {
       $('chatWindow').style.display = 'none';
-      hostWindow.history.pushState({ upkeepNav: true }, '');
       return;
     }
     const contentVisible = $('contentPage')?.style.display !== 'none' && $('homePage')?.style.display === 'none';
-    if (contentVisible && breadcrumbs.length > 1) {
+    if (contentVisible) {
       handlingPopState = true;
-      navigateToBreadcrumbIndex(breadcrumbs.length - 2);
+      let targetIndex = Math.max(0, breadcrumbs.length - 2);
+      const target = breadcrumbs[targetIndex];
+      const current = breadcrumbs[breadcrumbs.length - 1];
+      if (target && !target.kind && current?.kind === 'shared' && (current.view === 'all' || current.view === 'mine') && target.route === current.route) {
+        targetIndex = 0;
+      }
+      if (target && !target.kind && current?.kind === 'tasks' && current.view === 'all' && target.route === current.route) {
+        targetIndex = 0;
+      }
+      navigateToBreadcrumbIndex(targetIndex);
+      if (targetIndex > 0) {
+        try { hostWindow.history.pushState({ upkeepNav: true }, ''); } catch { /* ignore */ }
+      }
       queueMicrotask(() => { handlingPopState = false; });
     }
   });
