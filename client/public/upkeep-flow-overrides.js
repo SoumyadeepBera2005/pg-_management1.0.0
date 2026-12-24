@@ -1472,6 +1472,8 @@
   let breadcrumbs = [{ label: 'Home', route: 'home', state: null }];
   let breadcrumbRenderQueued = false;
   let handlingPopState = false;
+  let ignorePopState = false;
+  let pushedHistoryCount = 0;
   let lastPushedSignature = '';
   const hostWindow = (() => {
     try {
@@ -1480,6 +1482,22 @@
       return window;
     }
   })();
+
+  function pushHostHistory(stateObj) {
+    try {
+      hostWindow.history.pushState(stateObj, '');
+      pushedHistoryCount++;
+    } catch { /* ignore */ }
+  }
+
+  function resetHistoryToHome() {
+    if (!handlingPopState && pushedHistoryCount > 0) {
+      const steps = pushedHistoryCount;
+      pushedHistoryCount = 0;
+      ignorePopState = true;
+      try { hostWindow.history.go(-steps); } catch { ignorePopState = false; }
+    }
+  }
 
   function navigateToBreadcrumbIndex(index) {
     if (index < 0 || index >= breadcrumbs.length) return;
@@ -1490,6 +1508,7 @@
       pageBackStack.length = 0;
       lastPushedSignature = '';
       originalGoHome();
+      resetHistoryToHome();
       return;
     }
     activePageRoute = target.route;
@@ -1504,11 +1523,16 @@
 
   $('chatBubble')?.addEventListener('click', () => {
     if ($('chatWindow') && $('chatWindow').style.display !== 'none') {
-      try { hostWindow.history.pushState({ upkeepChat: true }, ''); } catch { /* ignore */ }
+      pushHostHistory({ upkeepChat: true });
     }
   });
 
   hostWindow.addEventListener('popstate', () => {
+    if (ignorePopState) {
+      ignorePopState = false;
+      return;
+    }
+    if (pushedHistoryCount > 0) pushedHistoryCount--;
     if ($('appScreen')?.style.display === 'none') return;
     const openOverlay = document.querySelector('.overlay.open');
     if (openOverlay) {
@@ -1544,9 +1568,6 @@
         if (isDefaultTab) targetIndex = 0;
       }
       navigateToBreadcrumbIndex(targetIndex);
-      if (targetIndex > 0) {
-        try { hostWindow.history.pushState({ upkeepNav: true }, ''); } catch { /* ignore */ }
-      }
       queueMicrotask(() => { handlingPopState = false; });
     }
   });
@@ -1632,7 +1653,7 @@
     fitBreadcrumbText(nav);
     if (!handlingPopState && breadcrumbs.length > 1 && navSignature !== lastPushedSignature) {
       lastPushedSignature = navSignature;
-      try { hostWindow.history.pushState({ upkeepNav: true, sig: navSignature }, ''); } catch { /* ignore */ }
+      pushHostHistory({ upkeepNav: true, sig: navSignature });
     } else if (handlingPopState) {
       lastPushedSignature = breadcrumbs.length > 1 ? navSignature : '';
     }
