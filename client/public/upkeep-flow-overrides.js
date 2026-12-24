@@ -2449,7 +2449,7 @@
   let chatLoadInProgress = false;
   let lastChatMessageId = '';
   let editingChatMessage = null;
-  let selectedChatMessageId = '';
+  const selectedChatMessageIds = new Set();
   let latestChatMessages = [];
   let latestChatPayload = null;
   let chatLongPressTimer = null;
@@ -2551,31 +2551,46 @@
     };
   };
 
+  const getSelectedChatMessages = () => latestChatMessages.filter(item => selectedChatMessageIds.has(String(item.id)));
+
   const updateSelectionBar = () => {
-    if (!selectedChatMessageId) {
+    const selectedMessages = getSelectedChatMessages();
+    if (!selectedMessages.length) {
+      selectedChatMessageIds.clear();
       selectionBar.hidden = true;
       selectionBar.innerHTML = '';
       return;
     }
-    const target = latestChatMessages.find(item => String(item.id) === String(selectedChatMessageId));
-    if (!target) {
-      selectedChatMessageId = '';
-      selectionBar.hidden = true;
-      selectionBar.innerHTML = '';
-      return;
-    }
-    const { canEdit } = getMessagePermissions(target);
+    const singleTarget = selectedMessages.length === 1 ? selectedMessages[0] : null;
+    const canEdit = singleTarget ? getMessagePermissions(singleTarget).canEdit : false;
     selectionBar.hidden = false;
     selectionBar.innerHTML = `
-      <span class="upkeep-chat-selection-count">1 message selected</span>
+      <span class="upkeep-chat-selection-count">${selectedMessages.length} selected</span>
       ${canEdit ? `<button type="button" class="upkeep-chat-sel-btn" data-chat-sel-edit>${CHAT_ICON_EDIT}<span>Edit</span></button>` : ''}
       <button type="button" class="upkeep-chat-sel-btn danger" data-chat-sel-delete>${CHAT_ICON_DELETE}<span>Delete</span></button>
       <button type="button" class="upkeep-chat-sel-close" data-chat-sel-clear aria-label="Clear selection">&times;</button>
     `;
   };
 
-  const setSelectedChatMessage = messageId => {
-    selectedChatMessageId = messageId ? String(messageId) : '';
+  const clearSelectedChatMessages = () => {
+    selectedChatMessageIds.clear();
+    updateSelectionBar();
+    if (latestChatPayload) renderSharedChat(latestChatPayload);
+  };
+
+  const toggleSelectedChatMessage = messageId => {
+    const id = messageId ? String(messageId) : '';
+    if (!id) return;
+    if (selectedChatMessageIds.has(id)) selectedChatMessageIds.delete(id);
+    else selectedChatMessageIds.add(id);
+    updateSelectionBar();
+    if (latestChatPayload) renderSharedChat(latestChatPayload);
+  };
+
+  const selectChatMessage = messageId => {
+    const id = messageId ? String(messageId) : '';
+    if (!id) return;
+    selectedChatMessageIds.add(id);
     updateSelectionBar();
     if (latestChatPayload) renderSharedChat(latestChatPayload);
   };
@@ -2585,15 +2600,18 @@
     deleteSheet.innerHTML = '';
   };
 
-  const openDeleteSheet = message => {
-    if (!message) return;
-    const { canDeleteForEveryone } = getMessagePermissions(message);
+  const openDeleteSheet = messagesToDelete => {
+    const list = Array.isArray(messagesToDelete) ? messagesToDelete.filter(Boolean) : [];
+    if (!list.length) return;
+    const allCanDeleteForEveryone = list.every(item => getMessagePermissions(item).canDeleteForEveryone);
+    const idsValue = escapeHtml(list.map(item => String(item.id)).join(','));
+    const title = list.length === 1 ? 'Delete message?' : `Delete ${list.length} messages?`;
     deleteSheet.hidden = false;
     deleteSheet.innerHTML = `
       <div class="upkeep-chat-delete-card" role="dialog" aria-label="Delete message options">
-        <div class="upkeep-chat-delete-title">Delete message?</div>
-        ${canDeleteForEveryone ? `<button type="button" class="upkeep-chat-delete-option danger" data-chat-delete-mode="everyone" data-chat-id="${escapeHtml(String(message.id))}">Delete for everyone</button>` : ''}
-        <button type="button" class="upkeep-chat-delete-option" data-chat-delete-mode="me" data-chat-id="${escapeHtml(String(message.id))}">Delete for me</button>
+        <div class="upkeep-chat-delete-title">${title}</div>
+        ${allCanDeleteForEveryone ? `<button type="button" class="upkeep-chat-delete-option danger" data-chat-delete-mode="everyone" data-chat-ids="${idsValue}">Delete for everyone</button>` : ''}
+        <button type="button" class="upkeep-chat-delete-option" data-chat-delete-mode="me" data-chat-ids="${idsValue}">Delete for me</button>
         <button type="button" class="upkeep-chat-delete-option cancel" data-chat-delete-mode="cancel">Cancel</button>
       </div>
     `;
@@ -2601,21 +2619,23 @@
 
   selectionBar.addEventListener('click', event => {
     if (event.target.closest('[data-chat-sel-clear]')) {
-      setSelectedChatMessage('');
+      clearSelectedChatMessages();
       return;
     }
-    const target = latestChatMessages.find(item => String(item.id) === String(selectedChatMessageId));
-    if (!target) {
-      setSelectedChatMessage('');
+    const selectedMessages = getSelectedChatMessages();
+    if (!selectedMessages.length) {
+      clearSelectedChatMessages();
       return;
     }
     if (event.target.closest('[data-chat-sel-edit]')) {
-      setEditingChatMessage(target);
-      setSelectedChatMessage('');
+      if (selectedMessages.length === 1) {
+        setEditingChatMessage(selectedMessages[0]);
+        clearSelectedChatMessages();
+      }
       return;
     }
     if (event.target.closest('[data-chat-sel-delete]')) {
-      openDeleteSheet(target);
+      openDeleteSheet(selectedMessages);
     }
   });
 
@@ -2627,37 +2647,37 @@
     const optionBtn = event.target.closest('[data-chat-delete-mode]');
     if (!optionBtn) return;
     const mode = optionBtn.getAttribute('data-chat-delete-mode');
-    const id = optionBtn.getAttribute('data-chat-id');
-    if (mode === 'cancel' || !id) {
+    const ids = String(optionBtn.getAttribute('data-chat-ids') || '').split(',').map(s => s.trim()).filter(Boolean);
+    if (mode === 'cancel' || !ids.length) {
       closeDeleteSheet();
       return;
     }
     if (mode === 'me') {
       const prefs = getChatPrefs();
-      prefs.hiddenIds.push(String(id));
+      prefs.hiddenIds.push(...ids);
       saveChatPrefs(prefs);
-      if (editingChatMessage && String(editingChatMessage.id) === String(id)) {
+      if (editingChatMessage && ids.includes(String(editingChatMessage.id))) {
         setEditingChatMessage(null);
         chatInput.value = '';
       }
       closeDeleteSheet();
-      setSelectedChatMessage('');
-      toast('Message deleted for you');
+      clearSelectedChatMessages();
+      toast(ids.length === 1 ? 'Message deleted for you' : `${ids.length} messages deleted for you`);
       return;
     }
     if (mode === 'everyone') {
       optionBtn.disabled = true;
       try {
-        await chatRequest(`/api/chat/${encodeURIComponent(id)}`, { method: 'DELETE' });
-        if (editingChatMessage && String(editingChatMessage.id) === String(id)) {
+        await Promise.all(ids.map(id => chatRequest(`/api/chat/${encodeURIComponent(id)}`, { method: 'DELETE' })));
+        if (editingChatMessage && ids.includes(String(editingChatMessage.id))) {
           setEditingChatMessage(null);
           chatInput.value = '';
         }
         closeDeleteSheet();
-        selectedChatMessageId = '';
+        selectedChatMessageIds.clear();
         updateSelectionBar();
         await refreshSharedChat();
-        toast('Message deleted for everyone');
+        toast(ids.length === 1 ? 'Message deleted for everyone' : `${ids.length} messages deleted for everyone`);
       } catch (error) {
         toast(error.message || 'Message could not be deleted');
       } finally {
@@ -2676,7 +2696,7 @@
     saveChatPrefs(prefs);
     setEditingChatMessage(null);
     closeDeleteSheet();
-    setSelectedChatMessage('');
+    clearSelectedChatMessages();
     toast('Your chat has been cleared');
   });
 
@@ -2701,8 +2721,9 @@
     const hiddenSet = new Set(prefs.hiddenIds);
     const messages = rawMessages.filter(message => Number(message.id) > prefs.clearedBeforeId && !hiddenSet.has(String(message.id)));
     latestChatMessages = messages;
-    if (selectedChatMessageId && !messages.some(item => String(item.id) === String(selectedChatMessageId))) {
-      selectedChatMessageId = '';
+    const visibleIds = new Set(messages.map(item => String(item.id)));
+    for (const selectedId of Array.from(selectedChatMessageIds)) {
+      if (!visibleIds.has(selectedId)) selectedChatMessageIds.delete(selectedId);
     }
     updateSelectionBar();
     const newestId = rawMessages.length ? Number(rawMessages[rawMessages.length - 1].id) : 0;
@@ -2723,7 +2744,7 @@
     const safe = value => escapeHtml(String(value || ''));
     const nextHtml = messages.map(message => {
       const mine = Number(message.memberId) === Number(payload.currentMemberId);
-      const selected = String(message.id) === String(selectedChatMessageId);
+      const selected = selectedChatMessageIds.has(String(message.id));
       const reply = message.replyText ? `<div class="chat-quote"><b>${safe(message.replyName)}</b><br>${safe(message.replyText)}</div>` : '';
       return `<div class="chat-message ${mine ? 'mine' : ''}${selected ? ' is-selected' : ''}" data-chat-id="${safe(message.id)}"><div class="chat-sender">${safe(message.name)}</div>${reply}<div class="chat-text">${safe(message.text)}</div><div class="chat-time">${safe(chatTime(message.createdAt))}${mine ? ', ' + String.fromCharCode(10003) + ' Sent' : ''}</div></div>`;
     }).join('') || '<div class="chat-empty">No messages yet. Start the conversation.</div>';
@@ -2751,7 +2772,8 @@
       if (chatLongPressMoved || !id) return;
       chatSuppressClickUntil = Date.now() + 350;
       if (navigator.vibrate) navigator.vibrate(15);
-      setSelectedChatMessage(id);
+      if (selectedChatMessageIds.size > 0) toggleSelectedChatMessage(id);
+      else selectChatMessage(id);
     }, 450);
   };
   const cancelChatLongPress = () => {
@@ -2786,14 +2808,16 @@
     const bubble = event.target.closest('.chat-message[data-chat-id]');
     if (!bubble) return;
     event.preventDefault();
-    setSelectedChatMessage(bubble.getAttribute('data-chat-id'));
+    toggleSelectedChatMessage(bubble.getAttribute('data-chat-id'));
   });
   chatBox?.addEventListener('click', event => {
     if (Date.now() < chatSuppressClickUntil) return;
-    if (!selectedChatMessageId) return;
+    if (!selectedChatMessageIds.size) return;
     const bubble = event.target.closest('.chat-message[data-chat-id]');
-    if (!bubble || bubble.getAttribute('data-chat-id') !== selectedChatMessageId) {
-      setSelectedChatMessage('');
+    if (bubble) {
+      toggleSelectedChatMessage(bubble.getAttribute('data-chat-id'));
+    } else {
+      clearSelectedChatMessages();
     }
   });
   const refreshSharedChat = async () => {
