@@ -2448,6 +2448,12 @@
   let typingSentAt = 0;
   let chatLoadInProgress = false;
   let lastChatMessageId = '';
+  let editingChatMessage = null;
+  let latestChatMessages = [];
+  const CHAT_EDIT_WINDOW_MS = 60 * 60 * 1000;
+  const CHAT_DELETE_WINDOW_MS = 24 * 60 * 60 * 1000;
+  const CHAT_ICON_EDIT = '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="blue" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg>';
+  const CHAT_ICON_DELETE = '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>';
   const chatBox = $('chatMessages');
   const chatForm = $('chatForm');
   const chatInput = $('chatInput');
@@ -2455,10 +2461,33 @@
   const typingIndicator = document.createElement('div');
   typingIndicator.className = 'upkeep-chat-typing';
   typingIndicator.setAttribute('aria-live', 'polite');
+  const editBanner = document.createElement('div');
+  editBanner.className = 'upkeep-chat-edit-bar';
+  editBanner.hidden = true;
   chatForm.insertAdjacentElement('beforebegin', typingIndicator);
+  chatForm.insertAdjacentElement('beforebegin', editBanner);
   const typingStyle = document.createElement('style');
-  typingStyle.textContent = '.upkeep-chat-typing{min-height:0;padding:0 14px;background:#f7fafc;color:#16749a;font-size:12px;font-weight:650}.upkeep-chat-typing:not(:empty){padding-top:7px;padding-bottom:7px}.chat-message .chat-sender{font-size:12px;font-weight:800;color:#08799b}.chat-message .chat-time{font-size:10px;color:#718096;margin-top:6px}';
+  typingStyle.textContent = '.upkeep-chat-typing{min-height:0;padding:0 14px;background:#f7fafc;color:#16749a;font-size:12px;font-weight:650}.upkeep-chat-typing:not(:empty){padding-top:7px;padding-bottom:7px}.upkeep-chat-edit-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 14px;background:#eaf5ff;border-top:1px solid #cfe6f7;color:#0b5e85;font-size:12px;font-weight:700}.upkeep-chat-edit-bar[hidden]{display:none}.upkeep-chat-edit-bar button{border:0;background:transparent;color:#0b5e85;font-size:16px;font-weight:800;line-height:1;padding:2px 6px;cursor:pointer}.chat-message .chat-sender{font-size:13px;font-weight:800;color:#08799b;margin-bottom:4px}.chat-message .chat-text{font-size:15px;line-height:1.45}.chat-message .chat-time{font-size:11px;color:#718096;margin-top:0}.chat-compose input{font-size:14px}.chat-msg-footer{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:6px}.chat-msg-actions{display:inline-flex;align-items:center;gap:4px;margin-right:auto}.chat-action-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border:1px solid #d5e6f2;border-radius:7px;background:#fff;padding:0;cursor:pointer}.chat-action-btn.danger{border-color:#f3d2cf;background:#fff7f6}';
   document.head.append(typingStyle);
+
+  const setEditingChatMessage = message => {
+    editingChatMessage = message ? { id: String(message.id), text: String(message.text || '') } : null;
+    if (!editingChatMessage) {
+      editBanner.hidden = true;
+      editBanner.innerHTML = '';
+      return;
+    }
+    const preview = escapeHtml(editingChatMessage.text.slice(0, 60));
+    editBanner.hidden = false;
+    editBanner.innerHTML = `<span>Editing: "${preview}${editingChatMessage.text.length > 60 ? '...' : ''}"</span><button type="button" data-chat-cancel-edit aria-label="Cancel edit">&times;</button>`;
+    chatInput.value = editingChatMessage.text;
+    chatInput.focus();
+  };
+  editBanner.addEventListener('click', event => {
+    if (!event.target.closest('[data-chat-cancel-edit]')) return;
+    setEditingChatMessage(null);
+    chatInput.value = '';
+  });
 
   const chatRequest = async (path, options = {}) => {
     const response = await fetch(apiUrl(path), {
@@ -2476,6 +2505,7 @@
   const renderSharedChat = payload => {
     if (!chatBox) return;
     const messages = Array.isArray(payload.messages) ? payload.messages : [];
+    latestChatMessages = messages;
     const newestId = messages.length ? Number(messages[messages.length - 1].id) : 0;
     const chatReadKey = `upkeep_chat_read_${communityKey()}_${currentUser.phone}`;
     let lastReadId = Number(localStorage.getItem(chatReadKey));
@@ -2492,11 +2522,23 @@
     $('chatBubble').setAttribute('aria-label', unread ? 'Open community chat, new message' : 'Open community chat');
     const stayAtBottom = chatBox.scrollHeight - chatBox.scrollTop - chatBox.clientHeight < 70;
     const safe = value => escapeHtml(String(value || ''));
-    chatBox.innerHTML = messages.map(message => {
+    const now = Date.now();
+    const nextHtml = messages.map(message => {
       const mine = Number(message.memberId) === Number(payload.currentMemberId);
+      const createdAt = Number(message.createdAt || 0);
+      const ageMs = createdAt > 0 ? now - createdAt : Number.POSITIVE_INFINITY;
+      const canEdit = mine && ageMs <= CHAT_EDIT_WINDOW_MS;
+      const canDelete = mine && ageMs <= CHAT_DELETE_WINDOW_MS;
+      const actions = (canEdit || canDelete)
+        ? `<div class="chat-msg-actions">${canEdit ? `<button type="button" class="chat-action-btn" data-chat-edit="${safe(message.id)}" title="Edit" aria-label="Edit message">${CHAT_ICON_EDIT}</button>` : ''}${canDelete ? `<button type="button" class="chat-action-btn danger" data-chat-delete="${safe(message.id)}" title="Delete" aria-label="Delete message">${CHAT_ICON_DELETE}</button>` : ''}</div>`
+        : '';
       const reply = message.replyText ? `<div class="chat-quote"><b>${safe(message.replyName)}</b><br>${safe(message.replyText)}</div>` : '';
-      return `<div class="chat-message ${mine ? 'mine' : ''}"><div class="chat-sender">${safe(message.name)}</div>${reply}<div class="chat-text">${safe(message.text)}</div><div class="chat-time">${safe(chatTime(message.createdAt))}${mine ? ', ' + String.fromCharCode(10003) + ' Sent' : ''}</div></div>`;
+      return `<div class="chat-message ${mine ? 'mine' : ''}"><div class="chat-sender">${safe(message.name)}</div>${reply}<div class="chat-text">${safe(message.text)}</div><div class="chat-msg-footer">${actions}<div class="chat-time">${safe(chatTime(message.createdAt))}${mine ? ', ' + String.fromCharCode(10003) + ' Sent' : ''}</div></div></div>`;
     }).join('') || '<div class="chat-empty">No messages yet. Start the conversation.</div>';
+    if (chatBox.dataset.lastHtml !== nextHtml) {
+      chatBox.dataset.lastHtml = nextHtml;
+      chatBox.innerHTML = nextHtml;
+    }
     const typing = (payload.typing || []).map(item => item.name).filter(Boolean);
     typingIndicator.textContent = typing.length === 1
       ? `${typing[0]} is typing...`
@@ -2505,6 +2547,34 @@
     if (stayAtBottom || (newestMessageId && newestMessageId !== lastChatMessageId)) chatBox.scrollTop = chatBox.scrollHeight;
     lastChatMessageId = newestMessageId;
   };
+  chatBox?.addEventListener('click', async event => {
+    const editBtn = event.target.closest('[data-chat-edit]');
+    if (editBtn) {
+      const id = editBtn.getAttribute('data-chat-edit');
+      const target = latestChatMessages.find(item => String(item.id) === String(id));
+      if (target) setEditingChatMessage(target);
+      return;
+    }
+    const deleteBtn = event.target.closest('[data-chat-delete]');
+    if (deleteBtn) {
+      const id = deleteBtn.getAttribute('data-chat-delete');
+      if (!id || !window.confirm('Delete this message?')) return;
+      deleteBtn.disabled = true;
+      try {
+        await chatRequest(`/api/chat/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (editingChatMessage && String(editingChatMessage.id) === String(id)) {
+          setEditingChatMessage(null);
+          chatInput.value = '';
+        }
+        await refreshSharedChat();
+        toast('Message deleted');
+      } catch (error) {
+        toast(error.message || 'Message could not be deleted');
+      } finally {
+        deleteBtn.disabled = false;
+      }
+    }
+  });
   const refreshSharedChat = async () => {
     if (!apiToken() || chatLoadInProgress) return;
     chatLoadInProgress = true;
@@ -2538,13 +2608,23 @@
     const submitButton = chatForm.querySelector('button[type="submit"]');
     if (submitButton) submitButton.disabled = true;
     try {
-      await chatRequest('/api/chat', {
-        method: 'POST',
-        body: JSON.stringify({ text, reply: window.chatReply || null }),
-      });
-      chatInput.value = '';
-      window.chatReply = null;
-      if (typeof window.showReply === 'function') window.showReply();
+      if (editingChatMessage) {
+        await chatRequest(`/api/chat/${encodeURIComponent(editingChatMessage.id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ text }),
+        });
+        setEditingChatMessage(null);
+        chatInput.value = '';
+        toast('Message updated');
+      } else {
+        await chatRequest('/api/chat', {
+          method: 'POST',
+          body: JSON.stringify({ text, reply: window.chatReply || null }),
+        });
+        chatInput.value = '';
+        window.chatReply = null;
+        if (typeof window.showReply === 'function') window.showReply();
+      }
       sendTypingState(false);
       clearTimeout(typingStopTimer);
       await refreshSharedChat();
