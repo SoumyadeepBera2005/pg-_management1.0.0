@@ -2,6 +2,23 @@
   const $ = id => document.getElementById(id);
   const ICON_EDIT = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="blue" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg>';
   const ICON_DELETE = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="red" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>';
+  const confirmPopup = message => new Promise(resolve => {
+    const existing = $('upkeepConfirmOverlay');
+    if (existing) existing.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'upkeepConfirmOverlay';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:200;background:rgba(15,23,42,.48);display:flex;align-items:center;justify-content:center;padding:20px';
+    overlay.innerHTML = `<div role="dialog" aria-modal="true" style="width:100%;max-width:340px;background:#fff;border-radius:18px;padding:20px;box-shadow:0 16px 40px rgba(15,23,42,.24);text-align:center"><div style="font-size:16px;font-weight:800;color:#183c59;margin-bottom:18px;line-height:1.45">${escapeHtml(String(message || 'Are you sure?'))}</div><div style="display:flex;gap:10px;justify-content:center"><button type="button" data-confirm-cancel style="flex:1;height:42px;border:1px solid #d7dee6;border-radius:11px;background:#fff;color:#475569;font-size:14px;font-weight:700;cursor:pointer">Cancel</button><button type="button" data-confirm-ok style="flex:1;height:42px;border:0;border-radius:11px;background:#f28a22;color:#fff;font-size:14px;font-weight:800;cursor:pointer">OK</button></div></div>`;
+    const finish = ok => {
+      overlay.remove();
+      resolve(ok);
+    };
+    overlay.addEventListener('click', event => {
+      if (event.target === overlay || event.target.closest('[data-confirm-cancel]')) finish(false);
+      else if (event.target.closest('[data-confirm-ok]')) finish(true);
+    });
+    document.body.appendChild(overlay);
+  });
   const apiBase = String(window.UPKEEP_API_BASE || '').replace(/\/+$/, '');
   const apiUrl = path => {
     const localHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
@@ -674,16 +691,20 @@
       : '';
     workspace.innerHTML = `<div class="bs"><div class="bs-bar"><button class="bs-back" id="sharedListBack">\u2190</button><h1>${title}</h1></div>${tabs}${clearAllBtn}${list || `<div class="empty-note">${empty}</div>`}</div>`;
     $('sharedListBack').onclick = () => historyView ? renderSharedList('bills', billHistoryReturnView) : goHome();
-    workspace.querySelector('[data-clear-all-history]')?.addEventListener('click', buttonEvent => {
-      const type = buttonEvent.currentTarget.dataset.clearAllHistory;
+    workspace.querySelector('[data-clear-all-history]')?.addEventListener('click', async buttonEvent => {
+      const button = buttonEvent.currentTarget;
+      const type = button.dataset.clearAllHistory;
+      if (!(await confirmPopup('Are you sure?'))) return;
       const keys = entries.map(item => type === 'bill' ? billHistKey(item) : taskHistKey(item));
       hideHistoryItems(type, keys);
       renderSharedList(page, view);
       toast('History cleared.');
     });
-    workspace.querySelectorAll('[data-clear-history]').forEach(btn => btn.addEventListener('click', event => {
+    workspace.querySelectorAll('[data-clear-history]').forEach(btn => btn.addEventListener('click', async event => {
       event.stopPropagation();
-      hideHistoryItems(btn.dataset.clearHistory, btn.dataset.clearKey);
+      const targetBtn = event.currentTarget;
+      if (!(await confirmPopup('Are you sure?'))) return;
+      hideHistoryItems(targetBtn.dataset.clearHistory, targetBtn.dataset.clearKey);
       renderSharedList(page, view);
       toast('Removed from your history.');
     }));
@@ -792,6 +813,11 @@
   let reportsOnMe = [];
   let reportsLoaded = false;
   let reportsRequest = null;
+  let roomNote = null;
+  let roomNoteLoaded = false;
+  let roomNoteRequest = null;
+  let editingRoomNote = false;
+  let noteDraft = { title: '', content: '' };
   let rulesPageTab = 'add';
   let rulesPageItems = [];
   let editingRuleId = null;
@@ -1007,6 +1033,119 @@
         if (reportTab === 'mine') renderReportPage('mine');
       });
     }
+  }
+
+  async function loadRoomNote() {
+    if (roomNoteRequest) return roomNoteRequest;
+    roomNoteRequest = (async () => {
+      const response = await fetch(apiUrl('/api/notes'), { headers: { Authorization: `Bearer ${apiToken()}` } });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not load note.');
+      roomNote = result.note || null;
+      roomNoteLoaded = true;
+    })().finally(() => { roomNoteRequest = null; });
+    return roomNoteRequest;
+  }
+
+  function renderNotePage() {
+    if (!$('navList')?.querySelector('[data-page="note"]')) {
+      const supportBtn = $('navList')?.querySelector('[data-page="support"]');
+      supportBtn?.insertAdjacentHTML('beforebegin', '<button class="nav-item" data-page="note"><span class="nav-icon">&#128221;</span>Note</button>');
+    }
+    let body = '<div class="empty-note">Loading note...</div>';
+    if (roomNoteLoaded) {
+      if (!roomNote) {
+        body = `<div class="card"><h3 class="card-title">Add Important Note</h3><div class="field"><label for="roomNoteTitle">Title (optional)</label><input id="roomNoteTitle" maxlength="160" placeholder="e.g. Important PG Note" value="${attr(noteDraft.title)}"></div><div class="field"><label for="roomNoteContent">Note</label><textarea id="roomNoteContent" maxlength="5000" rows="5" placeholder="Write important notes for everyone...">${escapeHtml(noteDraft.content)}</textarea></div><button class="primary" id="saveNewRoomNote">Add Note</button></div>`;
+      } else if (editingRoomNote) {
+        body = `<div class="card"><h3 class="card-title">Edit Note</h3><div class="field"><label for="roomNoteTitle">Title (optional)</label><input id="roomNoteTitle" maxlength="160" value="${attr(noteDraft.title)}"></div><div class="field"><label for="roomNoteContent">Note</label><textarea id="roomNoteContent" maxlength="5000" rows="5">${escapeHtml(noteDraft.content)}</textarea></div><div class="save-row"><button type="button" class="secondary" id="cancelRoomNoteEdit">Cancel</button><button type="button" class="save-btn" id="saveEditedRoomNote">Save</button></div></div>`;
+      } else {
+        const updatedAt = roomNote.updatedAt
+          ? new Date(Number(roomNote.updatedAt)).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+          : '';
+        body = `<div class="card"><div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:10px"><h3 class="card-title" style="margin:0">${escapeHtml(roomNote.title || 'Important Note')}</h3><button type="button" class="secondary" id="editRoomNoteBtn" aria-label="Edit Note" style="height:36px;padding:0 10px;display:inline-grid;place-items:center;flex:0 0 auto">${ICON_EDIT}</button></div><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 12px;font-size:15px;line-height:1.5;color:#1e293b">${escapeHtml(roomNote.content)}</p><small style="color:#64748b;display:block">Added by ${escapeHtml(roomNote.createdByName || 'Member')}${roomNote.updatedByName ? ` · Last edited by ${escapeHtml(roomNote.updatedByName)}` : ''}${updatedAt ? `<br>${updatedAt}` : ''}</small></div>`;
+      }
+    }
+    pageShell('Note', 'Shared important note for all members.', body);
+    const titleInput = $('roomNoteTitle');
+    const contentInput = $('roomNoteContent');
+    if (titleInput) titleInput.oninput = () => { noteDraft.title = titleInput.value; };
+    if (contentInput) contentInput.oninput = () => { noteDraft.content = contentInput.value; };
+    $('editRoomNoteBtn')?.addEventListener('click', () => {
+      if (!roomNote) return;
+      noteDraft = { title: roomNote.title || '', content: roomNote.content || '' };
+      editingRoomNote = true;
+      renderNotePage();
+    });
+    $('cancelRoomNoteEdit')?.addEventListener('click', () => {
+      editingRoomNote = false;
+      noteDraft = { title: '', content: '' };
+      renderNotePage();
+    });
+    $('saveNewRoomNote')?.addEventListener('click', async buttonEvent => {
+      const button = buttonEvent.currentTarget;
+      const title = titleInput?.value.trim() || '';
+      const content = contentInput?.value.trim() || '';
+      if (!content) return toast('Enter a note.');
+      button.disabled = true;
+      button.textContent = 'Saving...';
+      try {
+        const response = await fetch(apiUrl('/api/notes'), {
+          method: 'POST', headers: apiHeaders(),
+          body: JSON.stringify({ title, content }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Could not add note.');
+        roomNote = result.note;
+        roomNoteLoaded = true;
+        editingRoomNote = false;
+        noteDraft = { title: '', content: '' };
+        renderNotePage();
+        toast('Note added.');
+      } catch (error) {
+        toast(error.message);
+        button.disabled = false;
+        button.textContent = 'Add Note';
+      }
+    });
+    $('saveEditedRoomNote')?.addEventListener('click', async buttonEvent => {
+      const button = buttonEvent.currentTarget;
+      const title = titleInput?.value.trim() || '';
+      const content = contentInput?.value.trim() || '';
+      if (!content) return toast('Enter a note.');
+      button.disabled = true;
+      button.textContent = 'Saving...';
+      try {
+        const response = await fetch(apiUrl('/api/notes'), {
+          method: 'PUT', headers: apiHeaders(),
+          body: JSON.stringify({ title, content }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Could not update note.');
+        roomNote = result.note;
+        roomNoteLoaded = true;
+        editingRoomNote = false;
+        noteDraft = { title: '', content: '' };
+        renderNotePage();
+        toast('Note updated.');
+      } catch (error) {
+        toast(error.message);
+        button.disabled = false;
+        button.textContent = 'Save';
+      }
+    });
+    if (!roomNoteLoaded) {
+      loadRoomNote().then(() => {
+        if ($('contentPage')?.querySelector('.page-heading')?.textContent === 'Note') renderNotePage();
+      }).catch(error => {
+        roomNoteLoaded = true;
+        toast(error.message);
+        renderNotePage();
+      });
+    }
+  }
+  const navSupportBtn = $('navList')?.querySelector('[data-page="support"]');
+  if (navSupportBtn && !$('navList')?.querySelector('[data-page="note"]')) {
+    navSupportBtn.insertAdjacentHTML('beforebegin', '<button class="nav-item" data-page="note"><span class="nav-icon">&#128221;</span>Note</button>');
   }
 
   openPage = function (page) {
@@ -1462,6 +1601,13 @@
       renderReportPage('add');
       return;
     }
+    if (page === 'note') {
+      roomNoteLoaded = false;
+      editingRoomNote = false;
+      noteDraft = { title: '', content: '' };
+      renderNotePage();
+      return;
+    }
     if (page === 'rules') {
       rulesPageLoaded = false;
       rulesPageItems = [];
@@ -1706,6 +1852,7 @@
     if (startHandover || sendHandover || acceptHandover) {
       event.preventDefault();
       event.stopImmediatePropagation();
+      if (startHandover && !(await confirmPopup('Are you sure you want to handover this work?'))) return;
       const button = startHandover || sendHandover || acceptHandover;
       const taskId = startHandover?.dataset.upkeepTaskHandover || sendHandover?.dataset.upkeepDelegateDone || acceptHandover?.dataset.upkeepAcceptTask;
       const action = startHandover ? 'handover' : sendHandover ? 'delegate' : 'accept';
@@ -1930,6 +2077,8 @@
     if (payBill || completeTask) {
       event.preventDefault();
       event.stopImmediatePropagation();
+      const confirmed = await confirmPopup(payBill ? 'Are you sure?' : 'Are you complete your work?');
+      if (!confirmed) return;
       const button = payBill || completeTask;
       const originalLabel = button.textContent;
       const endpoint = payBill

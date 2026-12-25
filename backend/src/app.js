@@ -11,6 +11,7 @@ import notificationRoutes from './routes/notifications.js';
 import pushRoutes from './routes/push.js';
 import chatRoutes from './routes/chat.js';
 import reportRoutes from './routes/reports.js';
+import noteRoutes from './routes/notes.js';
 
 const app = express();
 
@@ -45,6 +46,7 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/push', pushRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/reports', reportRoutes);
+app.use('/api/notes', noteRoutes);
 
 app.use((err, _req, res, _next) => {
   const transientDatabaseError = ['ENOTFOUND', 'EAI_AGAIN', 'ECONNRESET', 'ETIMEDOUT'].includes(err.code);
