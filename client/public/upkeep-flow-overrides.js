@@ -369,6 +369,27 @@
     }).catch(error => console.warn('Could not load Bazaar handover:', error));
   }
 
+  let forcingSessionLogout = false;
+  function forceSessionLogout(reason = 'You have been removed from this PG / Mess by Admin.') {
+    if (forcingSessionLogout || !apiToken()) return;
+    forcingSessionLogout = true;
+    localStorage.removeItem('upkeep_session_resume_v1');
+    localStorage.removeItem('upkeep_api_session_v1');
+    currentUser = null;
+    currentCommunity = '';
+    document.documentElement.classList.remove('chat-open');
+    if ($('chatWindow')) $('chatWindow').style.display = 'none';
+    if ($('appScreen')) $('appScreen').style.display = 'none';
+    if ($('floatingChat')) $('floatingChat').style.display = 'none';
+    document.querySelectorAll('.overlay.open').forEach(el => el.classList.remove('open'));
+    $('upkeepConfirmOverlay')?.remove();
+    closeDrawer();
+    if (typeof showScreen === 'function') showScreen('startScreen');
+    if ($('communityName')) $('communityName').value = '';
+    toast(reason);
+    setTimeout(() => { forcingSessionLogout = false; }, 1000);
+  }
+
   async function syncSharedManagement() {
     if (!apiToken() || !currentUser || !currentCommunity) return;
     const headers = { Authorization: `Bearer ${apiToken()}` };
@@ -393,6 +414,10 @@
         }
       }).catch(() => {});
     }
+    if (billResponse.status === 401 || taskResponse.status === 401 || memberResponse.status === 401) {
+      forceSessionLogout();
+      return;
+    }
     if (!billResponse.ok || !taskResponse.ok) return;
     const [billState, taskState, memberList] = await Promise.all([
       billResponse.json(),
@@ -413,6 +438,14 @@
           role: typeof member.isAdmin === 'boolean' ? (member.isAdmin ? 'Admin' : 'Member') : (member.name === community.admin?.name ? 'Admin' : 'Member'),
           profile: { contact: member.contact || '', whatsapp: member.wa || '', email: member.email || '', address: member.address || '' },
         }));
+        const stillMember = nextMembers.some(m =>
+          (currentUser?.phone && m.phone === currentUser.phone) ||
+          (currentUser?.name && m.name === currentUser.name)
+        );
+        if (currentUser && nextMembers.length > 0 && !stillMember) {
+          forceSessionLogout();
+          return;
+        }
         const nextAdmin = nextMembers.find(m => m.role === 'Admin');
         const adminChanged = nextAdmin && (community.admin?.name !== nextAdmin.name || community.admin?.phone !== nextAdmin.phone);
         if (adminChanged) {
@@ -3087,6 +3120,10 @@
       headers: { Authorization: `Bearer ${apiToken()}`, ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) },
     });
     const payload = await readApiJson(response);
+    if (response.status === 401) {
+      forceSessionLogout();
+      throw new Error(payload.error || 'Session expired');
+    }
     if (!response.ok) throw new Error(payload.error || 'Chat request failed');
     return payload;
   };
