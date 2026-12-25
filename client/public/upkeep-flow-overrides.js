@@ -817,6 +817,7 @@
   let roomNoteLoaded = false;
   let roomNoteRequest = null;
   let editingRoomNoteId = null;
+  let expandedRoomNoteId = null;
   let noteDraft = { title: '', content: '' };
   let rulesPageTab = 'add';
   let rulesPageItems = [];
@@ -1057,18 +1058,26 @@
       : `<div class="card"><h3 class="card-title">Add Important Note</h3><div class="field"><label for="roomNoteTitle">Title (optional)</label><input id="roomNoteTitle" maxlength="160" placeholder="e.g. Important PG Note" value="${attr(noteDraft.title)}"></div><div class="field"><label for="roomNoteContent">Note</label><textarea id="roomNoteContent" maxlength="5000" rows="4" placeholder="Write important notes for everyone...">${escapeHtml(noteDraft.content)}</textarea></div><button class="primary" id="saveNewRoomNote">Add Note</button></div>`;
     let listHtml = '<div class="empty-note">Loading notes...</div>';
     if (roomNoteLoaded) {
-      listHtml = roomNotes.map(note => {
+      listHtml = roomNotes.map((note, index) => {
+        const expanded = String(expandedRoomNoteId) === String(note.id);
+        const heading = note.title || note.content.split(/\r?\n/)[0].slice(0, 60) || 'Important Note';
         const updatedAt = note.updatedAt
           ? new Date(Number(note.updatedAt)).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
           : '';
-        return `<div class="card"><div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:10px"><h3 class="card-title" style="margin:0">${escapeHtml(note.title || 'Important Note')}</h3><div style="display:flex;align-items:center;gap:8px;flex:0 0 auto"><button type="button" class="secondary" data-edit-room-note="${attr(String(note.id))}" aria-label="Edit Note" style="height:36px;padding:0 10px;display:inline-grid;place-items:center">${ICON_EDIT}</button><button type="button" class="secondary" data-delete-room-note="${attr(String(note.id))}" aria-label="Delete Note" style="height:36px;padding:0 10px;display:inline-grid;place-items:center">${ICON_DELETE}</button></div></div><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 12px;font-size:15px;line-height:1.5;color:#1e293b">${escapeHtml(note.content)}</p><small style="color:#64748b;display:block">Added by ${escapeHtml(note.createdByName || 'Member')}${note.updatedByName ? ` · Last edited by ${escapeHtml(note.updatedByName)}` : ''}${updatedAt ? `<br>${updatedAt}` : ''}</small></div>`;
+        return `<article class="bs-card"><button type="button" class="bs-row" data-note-toggle="${attr(String(note.id))}" aria-expanded="${expanded}"><span><b class="rule-number">${index + 1}.</b> <b>${escapeHtml(heading)}</b></span><b class="meal-history-chevron">${expanded ? '-' : '+'}</b></button>${expanded ? `<div class="bs-more" style="overflow-wrap:anywhere"><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;font-size:15px;line-height:1.5;color:#1e293b">${escapeHtml(note.content)}</p><small style="color:#64748b;display:block">Added by ${escapeHtml(note.createdByName || 'Member')}${note.updatedByName ? ` · Last edited by ${escapeHtml(note.updatedByName)}` : ''}${updatedAt ? `<br>${updatedAt}` : ''}</small><div class="save-row" style="margin-top:10px"><button type="button" class="secondary" data-edit-room-note="${attr(String(note.id))}" aria-label="Edit Note" style="padding:0 12px;display:inline-grid;place-items:center">${ICON_EDIT}</button><button type="button" class="secondary" data-delete-room-note="${attr(String(note.id))}" aria-label="Delete Note" style="padding:0 12px;display:inline-grid;place-items:center">${ICON_DELETE}</button></div></div>` : ''}</article>`;
       }).join('') || '<div class="empty-note">No notes added yet.</div>';
     }
-    pageShell('Note', 'Shared important notes for all members.', `${formCard}${listHtml}`);
+    pageShell('Note', 'Shared important notes for all members.', `<div class="bs">${formCard}${listHtml}</div>`);
+    $('contentPage').classList.add('bsw');
     const titleInput = $('roomNoteTitle');
     const contentInput = $('roomNoteContent');
     if (titleInput) titleInput.oninput = () => { noteDraft.title = titleInput.value; };
     if (contentInput) contentInput.oninput = () => { noteDraft.content = contentInput.value; };
+    $('contentPage').querySelectorAll('[data-note-toggle]').forEach(btn => btn.addEventListener('click', () => {
+      const id = btn.dataset.noteToggle;
+      expandedRoomNoteId = String(expandedRoomNoteId) === String(id) ? null : id;
+      renderNotePage();
+    }));
     $('contentPage').querySelectorAll('[data-edit-room-note]').forEach(btn => btn.addEventListener('click', () => {
       const target = roomNotes.find(item => String(item.id) === String(btn.dataset.editRoomNote));
       if (!target) return;
