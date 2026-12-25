@@ -813,10 +813,10 @@
   let reportsOnMe = [];
   let reportsLoaded = false;
   let reportsRequest = null;
-  let roomNote = null;
+  let roomNotes = [];
   let roomNoteLoaded = false;
   let roomNoteRequest = null;
-  let editingRoomNote = false;
+  let editingRoomNoteId = null;
   let noteDraft = { title: '', content: '' };
   let rulesPageTab = 'add';
   let rulesPageItems = [];
@@ -891,7 +891,7 @@
       }
     }));
     $('contentPage').querySelectorAll('[data-rule-delete]').forEach(button => button.addEventListener('click', async () => {
-      if (!window.confirm('Delete this rule?')) return;
+      if (!(await confirmPopup('Are you sure?'))) return;
       button.disabled = true;
       try {
         const response = await fetch(apiUrl(`/api/rules/${encodeURIComponent(button.dataset.ruleDelete)}`), {
@@ -1040,8 +1040,8 @@
     roomNoteRequest = (async () => {
       const response = await fetch(apiUrl('/api/notes'), { headers: { Authorization: `Bearer ${apiToken()}` } });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Could not load note.');
-      roomNote = result.note || null;
+      if (!response.ok) throw new Error(result.error || 'Could not load notes.');
+      roomNotes = Array.isArray(result.notes) ? result.notes : (result.note ? [result.note] : []);
       roomNoteLoaded = true;
     })().finally(() => { roomNoteRequest = null; });
     return roomNoteRequest;
@@ -1052,52 +1052,54 @@
       const supportBtn = $('navList')?.querySelector('[data-page="support"]');
       supportBtn?.insertAdjacentHTML('beforebegin', '<button class="nav-item" data-page="note"><span class="nav-icon">&#128221;</span>Note</button>');
     }
-    let body = '<div class="empty-note">Loading note...</div>';
+    const formCard = editingRoomNoteId
+      ? `<div class="card"><h3 class="card-title">Edit Note</h3><div class="field"><label for="roomNoteTitle">Title (optional)</label><input id="roomNoteTitle" maxlength="160" value="${attr(noteDraft.title)}"></div><div class="field"><label for="roomNoteContent">Note</label><textarea id="roomNoteContent" maxlength="5000" rows="4">${escapeHtml(noteDraft.content)}</textarea></div><div class="save-row"><button type="button" class="secondary" id="cancelRoomNoteEdit">Cancel</button><button type="button" class="save-btn" id="saveEditedRoomNote">Save</button></div></div>`
+      : `<div class="card"><h3 class="card-title">Add Important Note</h3><div class="field"><label for="roomNoteTitle">Title (optional)</label><input id="roomNoteTitle" maxlength="160" placeholder="e.g. Important PG Note" value="${attr(noteDraft.title)}"></div><div class="field"><label for="roomNoteContent">Note</label><textarea id="roomNoteContent" maxlength="5000" rows="4" placeholder="Write important notes for everyone...">${escapeHtml(noteDraft.content)}</textarea></div><button class="primary" id="saveNewRoomNote">Add Note</button></div>`;
+    let listHtml = '<div class="empty-note">Loading notes...</div>';
     if (roomNoteLoaded) {
-      if (!roomNote) {
-        body = `<div class="card"><h3 class="card-title">Add Important Note</h3><div class="field"><label for="roomNoteTitle">Title (optional)</label><input id="roomNoteTitle" maxlength="160" placeholder="e.g. Important PG Note" value="${attr(noteDraft.title)}"></div><div class="field"><label for="roomNoteContent">Note</label><textarea id="roomNoteContent" maxlength="5000" rows="5" placeholder="Write important notes for everyone...">${escapeHtml(noteDraft.content)}</textarea></div><button class="primary" id="saveNewRoomNote">Add Note</button></div>`;
-      } else if (editingRoomNote) {
-        body = `<div class="card"><h3 class="card-title">Edit Note</h3><div class="field"><label for="roomNoteTitle">Title (optional)</label><input id="roomNoteTitle" maxlength="160" value="${attr(noteDraft.title)}"></div><div class="field"><label for="roomNoteContent">Note</label><textarea id="roomNoteContent" maxlength="5000" rows="5">${escapeHtml(noteDraft.content)}</textarea></div><div class="save-row"><button type="button" class="secondary" id="cancelRoomNoteEdit">Cancel</button><button type="button" class="save-btn" id="saveEditedRoomNote">Save</button></div></div>`;
-      } else {
-        const updatedAt = roomNote.updatedAt
-          ? new Date(Number(roomNote.updatedAt)).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+      listHtml = roomNotes.map(note => {
+        const updatedAt = note.updatedAt
+          ? new Date(Number(note.updatedAt)).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
           : '';
-        body = `<div class="card"><div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:10px"><h3 class="card-title" style="margin:0">${escapeHtml(roomNote.title || 'Important Note')}</h3><div style="display:flex;align-items:center;gap:8px;flex:0 0 auto"><button type="button" class="secondary" id="editRoomNoteBtn" aria-label="Edit Note" style="height:36px;padding:0 10px;display:inline-grid;place-items:center">${ICON_EDIT}</button><button type="button" class="secondary" id="deleteRoomNoteBtn" aria-label="Delete Note" style="height:36px;padding:0 10px;display:inline-grid;place-items:center">${ICON_DELETE}</button></div></div><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 12px;font-size:15px;line-height:1.5;color:#1e293b">${escapeHtml(roomNote.content)}</p><small style="color:#64748b;display:block">Added by ${escapeHtml(roomNote.createdByName || 'Member')}${roomNote.updatedByName ? ` · Last edited by ${escapeHtml(roomNote.updatedByName)}` : ''}${updatedAt ? `<br>${updatedAt}` : ''}</small></div>`;
-      }
+        return `<div class="card"><div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:10px"><h3 class="card-title" style="margin:0">${escapeHtml(note.title || 'Important Note')}</h3><div style="display:flex;align-items:center;gap:8px;flex:0 0 auto"><button type="button" class="secondary" data-edit-room-note="${attr(String(note.id))}" aria-label="Edit Note" style="height:36px;padding:0 10px;display:inline-grid;place-items:center">${ICON_EDIT}</button><button type="button" class="secondary" data-delete-room-note="${attr(String(note.id))}" aria-label="Delete Note" style="height:36px;padding:0 10px;display:inline-grid;place-items:center">${ICON_DELETE}</button></div></div><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 12px;font-size:15px;line-height:1.5;color:#1e293b">${escapeHtml(note.content)}</p><small style="color:#64748b;display:block">Added by ${escapeHtml(note.createdByName || 'Member')}${note.updatedByName ? ` · Last edited by ${escapeHtml(note.updatedByName)}` : ''}${updatedAt ? `<br>${updatedAt}` : ''}</small></div>`;
+      }).join('') || '<div class="empty-note">No notes added yet.</div>';
     }
-    pageShell('Note', 'Shared important note for all members.', body);
+    pageShell('Note', 'Shared important notes for all members.', `${formCard}${listHtml}`);
     const titleInput = $('roomNoteTitle');
     const contentInput = $('roomNoteContent');
     if (titleInput) titleInput.oninput = () => { noteDraft.title = titleInput.value; };
     if (contentInput) contentInput.oninput = () => { noteDraft.content = contentInput.value; };
-    $('editRoomNoteBtn')?.addEventListener('click', () => {
-      if (!roomNote) return;
-      noteDraft = { title: roomNote.title || '', content: roomNote.content || '' };
-      editingRoomNote = true;
+    $('contentPage').querySelectorAll('[data-edit-room-note]').forEach(btn => btn.addEventListener('click', () => {
+      const target = roomNotes.find(item => String(item.id) === String(btn.dataset.editRoomNote));
+      if (!target) return;
+      noteDraft = { title: target.title || '', content: target.content || '' };
+      editingRoomNoteId = String(target.id);
       renderNotePage();
-    });
-    $('deleteRoomNoteBtn')?.addEventListener('click', async buttonEvent => {
-      if (!roomNote) return;
-      if (!(await confirmPopup('Are you sure?'))) return;
+    }));
+    $('contentPage').querySelectorAll('[data-delete-room-note]').forEach(btn => btn.addEventListener('click', async buttonEvent => {
       const button = buttonEvent.currentTarget;
+      const noteId = button.dataset.deleteRoomNote;
+      if (!noteId || !(await confirmPopup('Are you sure?'))) return;
       button.disabled = true;
       try {
-        const response = await fetch(apiUrl('/api/notes'), { method: 'DELETE', headers: apiHeaders() });
+        const response = await fetch(apiUrl(`/api/notes/${encodeURIComponent(noteId)}`), { method: 'DELETE', headers: apiHeaders() });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Could not delete note.');
-        roomNote = null;
+        roomNotes = Array.isArray(result.notes) ? result.notes : roomNotes.filter(item => String(item.id) !== String(noteId));
         roomNoteLoaded = true;
-        editingRoomNote = false;
-        noteDraft = { title: '', content: '' };
+        if (String(editingRoomNoteId) === String(noteId)) {
+          editingRoomNoteId = null;
+          noteDraft = { title: '', content: '' };
+        }
         renderNotePage();
         toast('Note deleted.');
       } catch (error) {
         toast(error.message);
         button.disabled = false;
       }
-    });
+    }));
     $('cancelRoomNoteEdit')?.addEventListener('click', () => {
-      editingRoomNote = false;
+      editingRoomNoteId = null;
       noteDraft = { title: '', content: '' };
       renderNotePage();
     });
@@ -1115,9 +1117,9 @@
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Could not add note.');
-        roomNote = result.note;
+        roomNotes = Array.isArray(result.notes) ? result.notes : (result.note ? [result.note, ...roomNotes] : roomNotes);
         roomNoteLoaded = true;
-        editingRoomNote = false;
+        editingRoomNoteId = null;
         noteDraft = { title: '', content: '' };
         renderNotePage();
         toast('Note added.');
@@ -1128,6 +1130,7 @@
       }
     });
     $('saveEditedRoomNote')?.addEventListener('click', async buttonEvent => {
+      if (!editingRoomNoteId) return;
       const button = buttonEvent.currentTarget;
       const title = titleInput?.value.trim() || '';
       const content = contentInput?.value.trim() || '';
@@ -1135,15 +1138,15 @@
       button.disabled = true;
       button.textContent = 'Saving...';
       try {
-        const response = await fetch(apiUrl('/api/notes'), {
+        const response = await fetch(apiUrl(`/api/notes/${encodeURIComponent(editingRoomNoteId)}`), {
           method: 'PUT', headers: apiHeaders(),
           body: JSON.stringify({ title, content }),
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Could not update note.');
-        roomNote = result.note;
+        roomNotes = Array.isArray(result.notes) ? result.notes : roomNotes;
         roomNoteLoaded = true;
-        editingRoomNote = false;
+        editingRoomNoteId = null;
         noteDraft = { title: '', content: '' };
         renderNotePage();
         toast('Note updated.');
@@ -1483,8 +1486,8 @@
       bazaarEditingItemId = button.dataset.bazaarEdit;
       renderMealPage('bazaar-add');
     }));
-    $('contentPage').querySelectorAll('[data-bazaar-delete]').forEach(button => button.addEventListener('click', () => {
-      if (!window.confirm('Delete this Bazaar item?')) return;
+    $('contentPage').querySelectorAll('[data-bazaar-delete]').forEach(button => button.addEventListener('click', async () => {
+      if (!(await confirmPopup('Are you sure?'))) return;
       const deleteId = button.dataset.bazaarDelete;
       const prevItems = [...(mealDayState?.bazaar?.items || [])];
       if (String(bazaarEditingItemId) === String(deleteId)) bazaarEditingItemId = null;
@@ -1623,7 +1626,7 @@
     }
     if (page === 'note') {
       roomNoteLoaded = false;
-      editingRoomNote = false;
+      editingRoomNoteId = null;
       noteDraft = { title: '', content: '' };
       renderNotePage();
       return;
@@ -1946,7 +1949,7 @@
         const taskId = deleteTask?.dataset.upkeepDeleteTask || saveTask?.dataset.upkeepSaveTask;
         let response;
         if (deleteTask) {
-          if (!window.confirm('Delete this task?')) return;
+          if (!(await confirmPopup('Are you sure?'))) return;
           response = await fetch(apiUrl(`/api/chores/${encodeURIComponent(taskId)}`), {
             method: 'DELETE', headers: apiHeaders(),
           });
@@ -2064,6 +2067,7 @@
         const billId = await resolveRemoteBillId(localBillId);
         let response;
         if (deleteBill) {
+          if (!(await confirmPopup('Are you sure?'))) return;
           response = await fetch(apiUrl(`/api/bills/${encodeURIComponent(billId)}`), { method: 'DELETE', headers: apiHeaders() });
         } else {
           const title = $('editBillName').value.trim();
@@ -2888,9 +2892,9 @@
     }
   });
 
-  $('clearChatBtn')?.addEventListener('click', event => {
+  $('clearChatBtn')?.addEventListener('click', async event => {
     event.stopPropagation();
-    if (!window.confirm('Clear all chat messages for you? Other members will still see them.')) return;
+    if (!(await confirmPopup('Clear all chat messages for you? Other members will still see them.'))) return;
     const rawMessages = Array.isArray(latestChatPayload?.messages) ? latestChatPayload.messages : [];
     const maxId = rawMessages.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0);
     const prefs = getChatPrefs();
