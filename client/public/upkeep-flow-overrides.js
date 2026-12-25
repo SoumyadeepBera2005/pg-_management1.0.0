@@ -818,6 +818,7 @@
   let roomNoteRequest = null;
   let editingRoomNoteId = null;
   let expandedRoomNoteId = null;
+  let showAddNoteForm = false;
   let noteDraft = { title: '', content: '' };
   let rulesPageTab = 'add';
   let rulesPageItems = [];
@@ -1053,9 +1054,16 @@
       const supportBtn = $('navList')?.querySelector('[data-page="support"]');
       supportBtn?.insertAdjacentHTML('beforebegin', '<button class="nav-item" data-page="note"><span class="nav-icon">&#128221;</span>Note</button>');
     }
+    const hasNotes = roomNoteLoaded && roomNotes.length > 0;
+    const showCreateForm = !editingRoomNoteId && (!hasNotes || showAddNoteForm);
+    const topActionHtml = (!editingRoomNoteId && hasNotes && !showAddNoteForm)
+      ? '<div style="display:flex;justify-content:flex-end;margin-bottom:12px"><button type="button" id="openAddNoteFormBtn" aria-label="Add Note" style="width:42px;height:42px;border:0;border-radius:12px;background:#f28a22;color:#fff;font-size:24px;font-weight:800;line-height:1;display:inline-grid;place-items:center;cursor:pointer;box-shadow:0 4px 12px rgba(242,138,34,.28)">+</button></div>'
+      : '';
     const formCard = editingRoomNoteId
       ? `<div class="card"><h3 class="card-title">Edit Note</h3><div class="field"><label for="roomNoteTitle">Title (optional)</label><input id="roomNoteTitle" maxlength="160" value="${attr(noteDraft.title)}"></div><div class="field"><label for="roomNoteContent">Note</label><textarea id="roomNoteContent" maxlength="5000" rows="4">${escapeHtml(noteDraft.content)}</textarea></div><div class="save-row"><button type="button" class="secondary" id="cancelRoomNoteEdit">Cancel</button><button type="button" class="save-btn" id="saveEditedRoomNote">Save</button></div></div>`
-      : `<div class="card"><h3 class="card-title">Add Important Note</h3><div class="field"><label for="roomNoteTitle">Title (optional)</label><input id="roomNoteTitle" maxlength="160" placeholder="e.g. Important PG Note" value="${attr(noteDraft.title)}"></div><div class="field"><label for="roomNoteContent">Note</label><textarea id="roomNoteContent" maxlength="5000" rows="4" placeholder="Write important notes for everyone...">${escapeHtml(noteDraft.content)}</textarea></div><button class="primary" id="saveNewRoomNote">Add Note</button></div>`;
+      : showCreateForm
+        ? `<div class="card"><h3 class="card-title">Add Important Note</h3><div class="field"><label for="roomNoteTitle">Title (optional)</label><input id="roomNoteTitle" maxlength="160" placeholder="e.g. Important PG Note" value="${attr(noteDraft.title)}"></div><div class="field"><label for="roomNoteContent">Note</label><textarea id="roomNoteContent" maxlength="5000" rows="4" placeholder="Write important notes for everyone...">${escapeHtml(noteDraft.content)}</textarea></div>${hasNotes ? `<div class="save-row"><button type="button" class="secondary" id="cancelAddNoteForm">Cancel</button><button type="button" class="save-btn" id="saveNewRoomNote">Add Note</button></div>` : '<button class="primary" id="saveNewRoomNote">Add Note</button>'}</div>`
+        : '';
     let listHtml = '<div class="empty-note">Loading notes...</div>';
     if (roomNoteLoaded) {
       listHtml = roomNotes.map((note, index) => {
@@ -1064,11 +1072,21 @@
         const updatedAt = note.updatedAt
           ? new Date(Number(note.updatedAt)).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
           : '';
-        return `<article class="bs-card"><button type="button" class="bs-row" data-note-toggle="${attr(String(note.id))}" aria-expanded="${expanded}"><span><b class="rule-number">${index + 1}.</b> <b>${escapeHtml(heading)}</b></span><b class="meal-history-chevron">${expanded ? '-' : '+'}</b></button>${expanded ? `<div class="bs-more" style="overflow-wrap:anywhere"><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;font-size:15px;line-height:1.5;color:#1e293b">${escapeHtml(note.content)}</p><small style="color:#64748b;display:block">Added by ${escapeHtml(note.createdByName || 'Member')}${note.updatedByName ? ` · Last edited by ${escapeHtml(note.updatedByName)}` : ''}${updatedAt ? `<br>${updatedAt}` : ''}</small><div class="save-row" style="margin-top:10px"><button type="button" class="secondary" data-edit-room-note="${attr(String(note.id))}" aria-label="Edit Note" style="padding:0 12px;display:inline-grid;place-items:center">${ICON_EDIT}</button><button type="button" class="secondary" data-delete-room-note="${attr(String(note.id))}" aria-label="Delete Note" style="padding:0 12px;display:inline-grid;place-items:center">${ICON_DELETE}</button></div></div>` : ''}</article>`;
+        return `<article class="bs-card"><button type="button" class="bs-row" data-note-toggle="${attr(String(note.id))}" aria-expanded="${expanded}"><span><b><span class="rule-number">${index + 1}.</span> ${escapeHtml(heading)}</b></span><b class="meal-history-chevron">${expanded ? '-' : '+'}</b></button>${expanded ? `<div class="bs-more" style="overflow-wrap:anywhere"><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;font-size:15px;line-height:1.5;color:#1e293b">${escapeHtml(note.content)}</p><small style="color:#64748b;display:block">Added by ${escapeHtml(note.createdByName || 'Member')}${note.updatedByName ? ` · Last edited by ${escapeHtml(note.updatedByName)}` : ''}${updatedAt ? `<br>${updatedAt}` : ''}</small><div class="save-row" style="margin-top:10px"><button type="button" class="secondary" data-edit-room-note="${attr(String(note.id))}" aria-label="Edit Note" style="padding:0 12px;display:inline-grid;place-items:center">${ICON_EDIT}</button><button type="button" class="secondary" data-delete-room-note="${attr(String(note.id))}" aria-label="Delete Note" style="padding:0 12px;display:inline-grid;place-items:center">${ICON_DELETE}</button></div></div>` : ''}</article>`;
       }).join('') || '<div class="empty-note">No notes added yet.</div>';
     }
-    pageShell('Note', 'Shared important notes for all members.', `<div class="bs">${formCard}${listHtml}</div>`);
+    pageShell('Note', 'Shared important notes for all members.', `<div class="bs">${topActionHtml}${formCard}${listHtml}</div>`);
     $('contentPage').classList.add('bsw');
+    $('openAddNoteFormBtn')?.addEventListener('click', () => {
+      showAddNoteForm = true;
+      noteDraft = { title: '', content: '' };
+      renderNotePage();
+    });
+    $('cancelAddNoteForm')?.addEventListener('click', () => {
+      showAddNoteForm = false;
+      noteDraft = { title: '', content: '' };
+      renderNotePage();
+    });
     const titleInput = $('roomNoteTitle');
     const contentInput = $('roomNoteContent');
     if (titleInput) titleInput.oninput = () => { noteDraft.title = titleInput.value; };
@@ -1129,6 +1147,7 @@
         roomNotes = Array.isArray(result.notes) ? result.notes : (result.note ? [result.note, ...roomNotes] : roomNotes);
         roomNoteLoaded = true;
         editingRoomNoteId = null;
+        showAddNoteForm = false;
         noteDraft = { title: '', content: '' };
         renderNotePage();
         toast('Note added.');
@@ -1636,6 +1655,7 @@
     if (page === 'note') {
       roomNoteLoaded = false;
       editingRoomNoteId = null;
+      showAddNoteForm = false;
       noteDraft = { title: '', content: '' };
       renderNotePage();
       return;
