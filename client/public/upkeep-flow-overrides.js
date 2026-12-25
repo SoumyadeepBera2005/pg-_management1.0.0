@@ -1062,7 +1062,7 @@
         const updatedAt = roomNote.updatedAt
           ? new Date(Number(roomNote.updatedAt)).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
           : '';
-        body = `<div class="card"><div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:10px"><h3 class="card-title" style="margin:0">${escapeHtml(roomNote.title || 'Important Note')}</h3><button type="button" class="secondary" id="editRoomNoteBtn" aria-label="Edit Note" style="height:36px;padding:0 10px;display:inline-grid;place-items:center;flex:0 0 auto">${ICON_EDIT}</button></div><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 12px;font-size:15px;line-height:1.5;color:#1e293b">${escapeHtml(roomNote.content)}</p><small style="color:#64748b;display:block">Added by ${escapeHtml(roomNote.createdByName || 'Member')}${roomNote.updatedByName ? ` · Last edited by ${escapeHtml(roomNote.updatedByName)}` : ''}${updatedAt ? `<br>${updatedAt}` : ''}</small></div>`;
+        body = `<div class="card"><div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:10px"><h3 class="card-title" style="margin:0">${escapeHtml(roomNote.title || 'Important Note')}</h3><div style="display:flex;align-items:center;gap:8px;flex:0 0 auto"><button type="button" class="secondary" id="editRoomNoteBtn" aria-label="Edit Note" style="height:36px;padding:0 10px;display:inline-grid;place-items:center">${ICON_EDIT}</button><button type="button" class="secondary" id="deleteRoomNoteBtn" aria-label="Delete Note" style="height:36px;padding:0 10px;display:inline-grid;place-items:center">${ICON_DELETE}</button></div></div><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 12px;font-size:15px;line-height:1.5;color:#1e293b">${escapeHtml(roomNote.content)}</p><small style="color:#64748b;display:block">Added by ${escapeHtml(roomNote.createdByName || 'Member')}${roomNote.updatedByName ? ` · Last edited by ${escapeHtml(roomNote.updatedByName)}` : ''}${updatedAt ? `<br>${updatedAt}` : ''}</small></div>`;
       }
     }
     pageShell('Note', 'Shared important note for all members.', body);
@@ -1075,6 +1075,26 @@
       noteDraft = { title: roomNote.title || '', content: roomNote.content || '' };
       editingRoomNote = true;
       renderNotePage();
+    });
+    $('deleteRoomNoteBtn')?.addEventListener('click', async buttonEvent => {
+      if (!roomNote) return;
+      if (!(await confirmPopup('Are you sure?'))) return;
+      const button = buttonEvent.currentTarget;
+      button.disabled = true;
+      try {
+        const response = await fetch(apiUrl('/api/notes'), { method: 'DELETE', headers: apiHeaders() });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Could not delete note.');
+        roomNote = null;
+        roomNoteLoaded = true;
+        editingRoomNote = false;
+        noteDraft = { title: '', content: '' };
+        renderNotePage();
+        toast('Note deleted.');
+      } catch (error) {
+        toast(error.message);
+        button.disabled = false;
+      }
     });
     $('cancelRoomNoteEdit')?.addEventListener('click', () => {
       editingRoomNote = false;

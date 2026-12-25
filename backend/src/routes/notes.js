@@ -92,4 +92,14 @@ router.put('/', requireAuth, async (req, res, next) => {
   }
 });
 
+router.delete('/', requireAuth, async (req, res, next) => {
+  try {
+    await ensureNoteTable();
+    await pool.query('DELETE FROM room_notes WHERE room_id = ?', [req.auth.roomId]);
+    return res.json({ ok: true });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 export default router;
