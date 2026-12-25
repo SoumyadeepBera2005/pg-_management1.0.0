@@ -759,6 +759,7 @@
     }
     home.querySelectorAll('.quick-action, .secondary-action').forEach(card => card.classList.add('home-responsibility-card'));
     $('bottomBar')?.querySelectorAll('.bottom-item').forEach(x => x.classList.toggle('active', x.dataset.bottomPage === 'home'));
+    syncDrawerRoomToken();
     return result;
   };
   if (!$('upkeepBottomHomeStyle')) {
@@ -1198,6 +1199,51 @@
   if (navSupportBtn && !$('navList')?.querySelector('[data-page="note"]')) {
     navSupportBtn.insertAdjacentHTML('beforebegin', '<button class="nav-item" data-page="note"><span class="nav-icon">&#128221;</span>Note</button>');
   }
+
+  const ICON_COPY = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+  function syncDrawerRoomToken() {
+    const userCard = $('sidebar')?.querySelector('.user-card');
+    if (!userCard) return;
+    const token = readDb().communities.find(item => item.key === communityKey())?.token || '';
+    let row = $('drawerRoomTokenRow');
+    if (!token) {
+      if (row) row.style.display = 'none';
+      return;
+    }
+    if (!row) {
+      row = document.createElement('div');
+      row.id = 'drawerRoomTokenRow';
+      row.style.cssText = 'display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:#6c5334';
+      row.innerHTML = `<span>Room Token: <strong id="drawerRoomTokenValue" style="color:#183c59;letter-spacing:.3px"></strong></span><button type="button" id="copyRoomTokenBtn" aria-label="Copy room token" title="Copy room token" style="border:1px solid #ead4b7;background:#fff;color:#a65308;width:24px;height:24px;border-radius:7px;display:inline-grid;place-items:center;padding:0;cursor:pointer;flex:0 0 auto">${ICON_COPY}</button>`;
+      userCard.appendChild(row);
+      $('copyRoomTokenBtn')?.addEventListener('click', async () => {
+        const value = $('drawerRoomTokenValue')?.textContent.trim() || '';
+        if (!value) return;
+        try {
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(value);
+          } else {
+            const ta = document.createElement('textarea');
+            ta.value = value;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            ta.remove();
+          }
+          toast('Room token copied!');
+        } catch {
+          toast('Could not copy room token');
+        }
+      });
+    }
+    row.style.display = 'flex';
+    const valEl = $('drawerRoomTokenValue');
+    if (valEl) valEl.textContent = token;
+  }
+  $('menuButton')?.addEventListener('click', syncDrawerRoomToken);
+  syncDrawerRoomToken();
 
   openPage = function (page) {
     if (activePageRoute !== page) pageBackStack.push({ page: activePageRoute });
