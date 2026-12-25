@@ -752,8 +752,8 @@
     if (delegation) delegation.textContent = 'My Delegation';
     if (undertaking) undertaking.textContent = 'My Undertaking';
     if (handoverGrid && !home.querySelector('.home-enquiry-grid')) {
-      handoverGrid.insertAdjacentHTML('afterend', `<h2 class="home-section-title home-enquiry-title">Enquiry</h2><div class="home-secondary-grid home-enquiry-grid"><button class="secondary-action home-responsibility-card" data-home-page="report"><span class="quick-icon">&#128202;</span><span>Report</span></button><button class="secondary-action home-responsibility-card" data-home-page="support"><span class="quick-icon">&#10067;</span><span>Help and Support</span></button></div>`);
-      home.querySelectorAll('[data-home-page="report"], [data-home-page="support"]').forEach(button => {
+      handoverGrid.insertAdjacentHTML('afterend', `<h2 class="home-section-title home-enquiry-title">Enquiry</h2><div class="home-secondary-grid home-enquiry-grid"><button class="secondary-action home-responsibility-card" data-home-page="note"><span class="quick-icon">&#128221;</span><span>Note</span></button><button class="secondary-action home-responsibility-card" data-home-page="report"><span class="quick-icon">&#128202;</span><span>Report</span></button><button class="secondary-action home-responsibility-card" data-home-page="support"><span class="quick-icon">&#10067;</span><span>Help and Support</span></button></div>`);
+      home.querySelectorAll('[data-home-page="note"], [data-home-page="report"], [data-home-page="support"]').forEach(button => {
         button.addEventListener('click', () => openPage(button.dataset.homePage));
       });
     }
