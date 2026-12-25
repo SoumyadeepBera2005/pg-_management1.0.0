@@ -765,8 +765,8 @@
     if (delegation) delegation.textContent = 'My Delegation';
     if (undertaking) undertaking.textContent = 'My Undertaking';
     if (handoverGrid && !home.querySelector('.home-enquiry-grid')) {
-      handoverGrid.insertAdjacentHTML('afterend', `<h2 class="home-section-title home-enquiry-title">Enquiry</h2><div class="home-secondary-grid home-enquiry-grid"><button class="secondary-action home-responsibility-card" data-home-page="note"><span class="quick-icon">&#128221;</span><span>Note</span></button><button class="secondary-action home-responsibility-card" data-home-page="report"><span class="quick-icon">&#128202;</span><span>Report</span></button><button class="secondary-action home-responsibility-card" data-home-page="support"><span class="quick-icon">&#10067;</span><span>Help and Support</span></button></div>`);
-      home.querySelectorAll('[data-home-page="note"], [data-home-page="report"], [data-home-page="support"]').forEach(button => {
+      handoverGrid.insertAdjacentHTML('afterend', `<h2 class="home-section-title home-enquiry-title">Enquiry</h2><div class="home-secondary-grid home-enquiry-grid"><button class="secondary-action home-responsibility-card" data-home-page="note"><span class="quick-icon">&#128221;</span><span>Note</span></button><button class="secondary-action home-responsibility-card" data-home-page="report"><span class="quick-icon">&#128202;</span><span>Report</span></button></div>`);
+      home.querySelectorAll('[data-home-page="note"], [data-home-page="report"]').forEach(button => {
         button.addEventListener('click', () => openPage(button.dataset.homePage));
       });
     }
@@ -1064,12 +1064,9 @@
   }
 
   function renderNotePage() {
-    if (!$('navList')?.querySelector('[data-page="note"]')) {
-      const supportBtn = $('navList')?.querySelector('[data-page="support"]');
-      supportBtn?.insertAdjacentHTML('beforebegin', '<button class="nav-item" data-page="note"><span class="nav-icon">&#128221;</span>Note</button>');
-    }
+    $('navList')?.querySelector('[data-page="note"]')?.remove();
     const hasNotes = roomNoteLoaded && roomNotes.length > 0;
-    const showCreateForm = !editingRoomNoteId && (!hasNotes || showAddNoteForm);
+    const showCreateForm = roomNoteLoaded && !editingRoomNoteId && (!hasNotes || showAddNoteForm);
     const topActionHtml = (!editingRoomNoteId && hasNotes && !showAddNoteForm)
       ? '<div style="display:flex;justify-content:flex-end;margin-bottom:12px"><button type="button" id="openAddNoteFormBtn" aria-label="Add Note" style="width:42px;height:42px;border:0;border-radius:12px;background:#f28a22;color:#fff;font-size:24px;font-weight:800;line-height:1;display:inline-grid;place-items:center;cursor:pointer;box-shadow:0 4px 12px rgba(242,138,34,.28)">+</button></div>'
       : '';
@@ -1208,13 +1205,25 @@
       });
     }
   }
-  const navSupportBtn = $('navList')?.querySelector('[data-page="support"]');
-  if (navSupportBtn && !$('navList')?.querySelector('[data-page="note"]')) {
-    navSupportBtn.insertAdjacentHTML('beforebegin', '<button class="nav-item" data-page="note"><span class="nav-icon">&#128221;</span>Note</button>');
+  $('navList')?.querySelector('[data-page="note"]')?.remove();
+
+  function syncSidebarLabels() {
+    const labelPrefix = selectedType === 'MESS' ? 'Mess' : 'PG';
+    const membersBtn = $('navList')?.querySelector('[data-page="members"]');
+    if (membersBtn) {
+      const icon = membersBtn.querySelector('.nav-icon')?.outerHTML || '<span class="nav-icon">👥</span>';
+      membersBtn.innerHTML = `${icon}${labelPrefix} Members`;
+    }
+    const ownerBtn = $('navList')?.querySelector('[data-page="owner"]');
+    if (ownerBtn) {
+      const icon = ownerBtn.querySelector('.nav-icon')?.outerHTML || '<span class="nav-icon">🏠</span>';
+      ownerBtn.innerHTML = `${icon}${labelPrefix} Owner Details`;
+    }
   }
 
   const ICON_COPY = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
   function syncDrawerRoomToken() {
+    syncSidebarLabels();
     const userCard = $('sidebar')?.querySelector('.user-card');
     if (!userCard) return;
     const token = readDb().communities.find(item => item.key === communityKey())?.token || '';
@@ -1257,6 +1266,35 @@
   }
   $('menuButton')?.addEventListener('click', syncDrawerRoomToken);
   syncDrawerRoomToken();
+
+  const originalSaveCommunityLocation = typeof saveCommunityLocation === 'function' ? saveCommunityLocation : null;
+  saveCommunityLocation = function (value) {
+    if (originalSaveCommunityLocation) originalSaveCommunityLocation(value);
+    const trimmed = String(value || '').trim();
+    const db = readDb();
+    const community = db.communities.find(item => item.key === communityKey());
+    if (community) {
+      community.location = trimmed;
+      writeDb(db);
+    }
+    if (apiToken()) {
+      fetch(apiUrl('/api/rooms/current/address'), {
+        method: 'PATCH',
+        headers: apiHeaders(),
+        body: JSON.stringify({ address: trimmed }),
+      })
+        .then(res => res.json().then(data => ({ ok: res.ok, data })))
+        .then(({ ok, data }) => {
+          if (!ok) throw new Error(data?.error || 'Could not save location.');
+          if (community && data?.room?.address !== undefined) {
+            community.location = data.room.address || '';
+            writeDb(db);
+          }
+          if ($('homePage')?.style.display !== 'none') renderHome();
+        })
+        .catch(error => toast(error.message || 'Could not save location.'));
+    }
+  };
 
   openPage = function (page) {
     if (activePageRoute !== page) pageBackStack.push({ page: activePageRoute });
@@ -1897,7 +1935,7 @@
     const rawTitle = visiblePageTitle();
     if (!rawTitle) return;
     const title = rawTitle === 'Tasks History' ? 'Task Manage' : rawTitle === 'Bills History' ? 'Bill Sharing' : rawTitle;
-    const rootSections = new Set(['Bill Sharing', 'Task Manage', 'Meal System', 'Rule Inform', 'Report', 'Help and Support', 'Your Bills', 'Your Task', 'Your Bazaar', 'My Delegation', 'My Undertaking', 'PG/Mess Members', 'PG/Mess Owner Details']);
+    const rootSections = new Set(['Bill Sharing', 'Task Manage', 'Meal System', 'Rule Inform', 'Report', 'Note', 'Help and Support', 'Your Bills', 'Your Task', 'Your Bazaar', 'My Delegation', 'My Undertaking', 'PG/Mess Members', 'PG/Mess Owner Details', 'PG Members', 'Mess Members', 'PG Owner Details', 'Mess Owner Details']);
     const savedRoot = breadcrumbs.find((crumb, index) => index > 0 && !crumb.kind);
     if (rootSections.has(title) && savedRoot && savedRoot.label !== title) breadcrumbs = [breadcrumbs[0]];
     const route = activePageRoute || currentPage || title.toLowerCase();
@@ -2606,8 +2644,10 @@
       if (count) count.textContent = String(members.length);
       if (list) list.innerHTML = renderMemberCards(members);
     };
-    pageShell('PG/Mess Members', `All registered members of ${escapeHtml(currentCommunity)}.`, `
-      <div class="card"><div class="card-title">Number of Members</div><div class="member-count" id="liveMemberCount">${members.length}</div><div class="page-sub" style="margin:4px 0 0">Registered accounts in this PG / Mess</div></div>
+    const memberTitle = selectedType === 'MESS' ? 'Mess Members' : 'PG Members';
+    const memberTypeLabel = selectedType === 'MESS' ? 'Mess' : 'PG';
+    pageShell(memberTitle, `All registered members of ${escapeHtml(currentCommunity)}.`, `
+      <div class="card"><div class="card-title">Number of Members</div><div class="member-count" id="liveMemberCount">${members.length}</div><div class="page-sub" style="margin:4px 0 0">Registered accounts in this ${memberTypeLabel}</div></div>
       <div class="card"><div class="card-title">Member Details</div><div class="member-list" id="liveMemberList">${renderMemberCards(members)}</div></div>`);
 
     $('liveMemberList')?.addEventListener('click', async event => {
@@ -3287,8 +3327,15 @@
     writeDb(db);
   };
   const baseRenderOwner = renderOwner;
+  const syncOwnerHeading = () => {
+    const heading = $('contentPage')?.querySelector('.page-heading');
+    if (heading && /Owner Details/i.test(heading.textContent || '')) {
+      heading.textContent = `${selectedType === 'MESS' ? 'Mess' : 'PG'} Owner Details`;
+    }
+  };
   renderOwner = function (...args) {
     const result = baseRenderOwner.apply(this, args);
+    syncOwnerHeading();
     if (apiToken()) {
       fetch(apiUrl('/api/rooms/current'), { headers: apiHeaders() })
         .then(readApiJson)
@@ -3301,7 +3348,10 @@
           const current = JSON.stringify(community.owner || {});
           if (current !== JSON.stringify(remoteOwner)) {
             applyOwnerState(state);
-            if ($('contentPage')?.querySelector('#ownerEdit, #saveOwner')) baseRenderOwner();
+            if ($('contentPage')?.querySelector('#ownerEdit, #saveOwner')) {
+              baseRenderOwner();
+              syncOwnerHeading();
+            }
           }
         })
         .catch(error => console.warn('Could not refresh shared owner details:', error));

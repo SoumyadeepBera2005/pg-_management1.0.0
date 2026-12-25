@@ -19,7 +19,7 @@ router.get('/rooms/current', requireAuth, async (req, res, next) => {
   }
 });
 
-router.patch('/rooms/current/address', requireAuth, requireAdmin, async (req, res, next) => {
+router.patch('/rooms/current/address', requireAuth, async (req, res, next) => {
   const address = String(req.body?.address ?? '').trim();
   let conn;
   try {
