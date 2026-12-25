@@ -407,12 +407,25 @@
       const community = db.communities.find(item => item.key === keyFor(selectedType, currentCommunity));
       if (community) {
         const nextMembers = memberList.map(member => ({
+          id: member.id,
           name: member.name,
           phone: member.contact || '',
-          role: member.name === community.admin?.name ? 'Admin' : 'Member',
+          role: typeof member.isAdmin === 'boolean' ? (member.isAdmin ? 'Admin' : 'Member') : (member.name === community.admin?.name ? 'Admin' : 'Member'),
           profile: { contact: member.contact || '', whatsapp: member.wa || '', email: member.email || '', address: member.address || '' },
         }));
-        if (JSON.stringify(community.members.map(m => [m.name, m.phone, m.role])) !== JSON.stringify(nextMembers.map(m => [m.name, m.phone, m.role]))) {
+        const nextAdmin = nextMembers.find(m => m.role === 'Admin');
+        const adminChanged = nextAdmin && (community.admin?.name !== nextAdmin.name || community.admin?.phone !== nextAdmin.phone);
+        if (adminChanged) {
+          community.admin = { name: nextAdmin.name, phone: nextAdmin.phone };
+          if (currentUser && (currentUser.phone === nextAdmin.phone || currentUser.name === nextAdmin.name)) {
+            currentUser.role = 'Admin';
+            if ($('adminBadge')) $('adminBadge').style.display = 'inline-block';
+          } else if (currentUser && currentUser.role === 'Admin') {
+            currentUser.role = 'Member';
+            if ($('adminBadge')) $('adminBadge').style.display = 'none';
+          }
+        }
+        if (adminChanged || JSON.stringify(community.members.map(m => [m.id, m.name, m.phone, m.role])) !== JSON.stringify(nextMembers.map(m => [m.id, m.name, m.phone, m.role]))) {
           community.members = nextMembers;
           writeDb(db);
           membersChanged = true;
@@ -2510,7 +2523,10 @@
     }
   }, true);
 
-  $('logoutButton').addEventListener('click', () => {
+  $('logoutButton').addEventListener('click', async event => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!(await confirmPopup('Are you sure?'))) return;
     const saved = JSON.parse(localStorage.getItem('upkeep_session_resume_v1') || 'null');
     const apiToken = localStorage.getItem('upkeep_api_session_v1');
     if (apiToken) {
@@ -2538,16 +2554,86 @@
     }
     localStorage.removeItem('upkeep_session_resume_v1');
     localStorage.removeItem('upkeep_api_session_v1');
-  });
+    if (currentUser?.name) notify('Member logged out', `${currentUser.name} logged out`);
+    currentUser = null;
+    currentCommunity = '';
+    $('appScreen').style.display = 'none';
+    $('floatingChat').style.display = 'none';
+    showScreen('startScreen');
+    $('communityName').value = '';
+    closeDrawer();
+  }, true);
 
   renderMembers = function () {
     const db = readDb();
     const key = keyFor(selectedType, currentCommunity);
     const community = db.communities.find(item => item.key === key);
     let members = community?.members || [];
+    const renderMemberCards = listItems => {
+      const canDeleteMembers = currentUser?.role === 'Admin';
+      return listItems.length
+        ? listItems.map(member => {
+          const isAdmin = member.role === 'Admin';
+          const deleteBtn = (canDeleteMembers && !isAdmin && member.id)
+            ? `<button type="button" class="secondary" data-delete-member="${attr(String(member.id))}" aria-label="Delete member" style="height:34px;padding:0 9px;display:inline-grid;place-items:center;flex:0 0 auto">${ICON_DELETE}</button>`
+            : '';
+          return `<div class="member"><div class="member-avatar">${escapeHtml((member.name || 'U').charAt(0).toUpperCase())}</div><div class="member-info"><div class="member-name">${escapeHtml(member.name)}</div><div class="member-meta">${escapeHtml(member.phone || '')}</div></div><span class="member-role">${isAdmin ? 'ADMIN' : 'MEMBER'}</span>${deleteBtn}</div>`;
+        }).join('')
+        : '<div class="empty-note">No members have joined yet.</div>';
+    };
+    const applyMemberResponse = result => {
+      const nextMembers = result.map(member => ({
+        id: member.id,
+        name: member.name,
+        phone: member.contact || '',
+        role: typeof member.isAdmin === 'boolean' ? (member.isAdmin ? 'Admin' : 'Member') : (member.name === community?.admin?.name ? 'Admin' : 'Member'),
+        profile: { contact: member.contact || '', whatsapp: member.wa || '', email: member.email || '', address: member.address || '' },
+      }));
+      const nextAdmin = nextMembers.find(m => m.role === 'Admin');
+      if (community) {
+        if (nextAdmin) community.admin = { name: nextAdmin.name, phone: nextAdmin.phone };
+        community.members = nextMembers;
+        writeDb(db);
+      }
+      if (currentUser && nextAdmin) {
+        const amIAdmin = currentUser.phone === nextAdmin.phone || currentUser.name === nextAdmin.name;
+        currentUser.role = amIAdmin ? 'Admin' : 'Member';
+        if ($('adminBadge')) $('adminBadge').style.display = amIAdmin ? 'inline-block' : 'none';
+      }
+      members = nextMembers;
+      const list = $('liveMemberList');
+      const count = $('liveMemberCount');
+      if (count) count.textContent = String(members.length);
+      if (list) list.innerHTML = renderMemberCards(members);
+    };
     pageShell('PG/Mess Members', `All registered members of ${escapeHtml(currentCommunity)}.`, `
       <div class="card"><div class="card-title">Number of Members</div><div class="member-count" id="liveMemberCount">${members.length}</div><div class="page-sub" style="margin:4px 0 0">Registered accounts in this PG / Mess</div></div>
-      <div class="card"><div class="card-title">Member Details</div><div class="member-list" id="liveMemberList">${members.length ? members.map(member => `<div class="member"><div class="member-avatar">${escapeHtml((member.name || 'U').charAt(0).toUpperCase())}</div><div class="member-info"><div class="member-name">${escapeHtml(member.name)}</div><div class="member-meta">${escapeHtml(member.phone || '')}</div></div><span class="member-role">${member.role === 'Admin' ? 'ADMIN' : 'MEMBER'}</span></div>`).join('') : '<div class="empty-note">No members have joined yet.</div>'}</div></div>`);
+      <div class="card"><div class="card-title">Member Details</div><div class="member-list" id="liveMemberList">${renderMemberCards(members)}</div></div>`);
+
+    $('liveMemberList')?.addEventListener('click', async event => {
+      const deleteBtn = event.target.closest('[data-delete-member]');
+      if (!deleteBtn || currentUser?.role !== 'Admin') return;
+      const memberId = deleteBtn.getAttribute('data-delete-member');
+      if (!memberId || !(await confirmPopup('Are you sure?'))) return;
+      deleteBtn.disabled = true;
+      try {
+        const token = localStorage.getItem('upkeep_api_session_v1');
+        const response = await fetch(apiUrl(`/api/members/${encodeURIComponent(memberId)}`), {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Could not remove member.');
+        if (Array.isArray(result.members)) {
+          const refreshed = await fetch(apiUrl('/api/members'), { headers: { Authorization: `Bearer ${token}` } });
+          if (refreshed.ok) applyMemberResponse(await refreshed.json());
+        }
+        toast('Member removed.');
+      } catch (error) {
+        toast(error.message || 'Could not remove member.');
+        deleteBtn.disabled = false;
+      }
+    });
 
     const apiToken = localStorage.getItem('upkeep_api_session_v1');
     if (!apiToken) return;
@@ -2555,21 +2641,7 @@
       .then(async response => {
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Could not refresh members.');
-        members = result.map(member => ({
-          name: member.name,
-          phone: member.contact || '',
-          role: member.name === community?.admin?.name ? 'Admin' : 'Member',
-          profile: { contact: member.contact || '', whatsapp: member.wa || '', email: member.email || '', address: member.address || '' },
-        }));
-        if (community) {
-          community.members = members;
-          writeDb(db);
-        }
-        const list = $('liveMemberList');
-        const count = $('liveMemberCount');
-        if (!list || !count) return;
-        count.textContent = String(members.length);
-        list.innerHTML = members.length ? members.map(member => `<div class="member"><div class="member-avatar">${escapeHtml((member.name || 'U').charAt(0).toUpperCase())}</div><div class="member-info"><div class="member-name">${escapeHtml(member.name)}</div><div class="member-meta">${escapeHtml(member.phone || '')}</div></div><span class="member-role">${member.role === 'Admin' ? 'ADMIN' : 'MEMBER'}</span></div>`).join('') : '<div class="empty-note">No members have joined yet.</div>';
+        applyMemberResponse(result);
       })
       .catch(error => console.error('Could not refresh members:', error));
 
@@ -2585,19 +2657,7 @@
         const response = await fetch(apiUrl('/api/members'), { headers: { Authorization: `Bearer ${apiToken}` } });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Could not refresh members.');
-        members = result.map(member => ({
-          name: member.name,
-          phone: member.contact || '',
-          role: member.name === community?.admin?.name ? 'Admin' : 'Member',
-          profile: { contact: member.contact || '', whatsapp: member.wa || '', email: member.email || '', address: member.address || '' },
-        }));
-        if (community) {
-          community.members = members;
-          writeDb(db);
-        }
-        const count = $('liveMemberCount');
-        if (count) count.textContent = String(members.length);
-        list.innerHTML = members.length ? members.map(member => `<div class="member"><div class="member-avatar">${escapeHtml((member.name || 'U').charAt(0).toUpperCase())}</div><div class="member-info"><div class="member-name">${escapeHtml(member.name)}</div><div class="member-meta">${escapeHtml(member.phone || '')}</div></div><span class="member-role">${member.role === 'Admin' ? 'ADMIN' : 'MEMBER'}</span></div>`).join('') : '<div class="empty-note">No members have joined yet.</div>';
+        applyMemberResponse(result);
       } catch (error) {
         console.error('Could not refresh members:', error);
       }

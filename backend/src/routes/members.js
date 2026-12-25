@@ -8,11 +8,16 @@ const router = Router();
 router.get('/', requireAuth, async (req, res, next) => {
   try {
     const [rows] = await pool.query(
-      `SELECT id, name, age, gender, dob, photo_url AS photoUrl, contact, wa, email, address, schedule_order
-       FROM members WHERE room_id = ? ORDER BY schedule_order ASC, id ASC`,
+      `SELECT m.id, m.name, m.age, m.gender, m.dob, m.photo_url AS photoUrl,
+              m.contact, m.wa, m.email, m.address, m.schedule_order,
+              (m.id = r.admin_member_id) AS isAdmin
+       FROM members m
+       JOIN rooms r ON r.id = m.room_id
+       WHERE m.room_id = ?
+       ORDER BY m.schedule_order ASC, m.id ASC`,
       [req.auth.roomId]
     );
-    return res.json(rows);
+    return res.json(rows.map((row) => ({ ...row, isAdmin: Boolean(row.isAdmin) })));
   } catch (err) {
     return next(err);
   }
