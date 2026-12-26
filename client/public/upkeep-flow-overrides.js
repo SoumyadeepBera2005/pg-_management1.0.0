@@ -587,9 +587,10 @@
         task: Array.isArray(parsed.task) ? parsed.task : [],
         meal: Array.isArray(parsed.meal) ? parsed.meal : [],
         bazaar: Array.isArray(parsed.bazaar) ? parsed.bazaar : [],
+        report: Array.isArray(parsed.report) ? parsed.report : [],
       };
     } catch {
-      return { bill: [], task: [], meal: [], bazaar: [] };
+      return { bill: [], task: [], meal: [], bazaar: [], report: [] };
     }
   }
   function hideHistoryItems(type, keys) {
@@ -804,6 +805,9 @@
       });
     }
     home.querySelectorAll('.quick-action, .secondary-action').forEach(card => card.classList.add('home-responsibility-card'));
+    home.querySelector('.app-home-footer')?.remove();
+    home.querySelector('.hero-location')?.remove();
+    $('locationButton')?.remove();
     $('bottomBar')?.querySelectorAll('.bottom-item').forEach(x => x.classList.toggle('active', x.dataset.bottomPage === 'home'));
     syncDrawerRoomToken();
     return result;
@@ -1004,7 +1008,9 @@
   function renderReportPage(tab = 'add') {
     reportTab = tab;
     const members = communityMembers().filter(member => member.phone !== currentUser.phone);
-    const reportCards = reportsOnMe.map(report => {
+    const hiddenReports = new Set(getHiddenHistory().report || []);
+    const visibleReports = reportsOnMe.filter(report => !hiddenReports.has(String(report.id)));
+    const reportCards = visibleReports.map(report => {
       const expanded = String(expandedReportId) === String(report.id);
       const isOutgoing = report.direction === 'outgoing';
       const arrow = isOutgoing
@@ -1016,14 +1022,33 @@
       const date = new Date(Number(report.createdAt)).toLocaleString('en-IN', {
         day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
       });
-      return `<article class="bs-card"><button type="button" class="bs-row" data-report-toggle="${attr(String(report.id))}" aria-expanded="${expanded}"><span style="display:inline-flex;align-items:center;gap:8px;min-width:0">${arrow}<b style="min-width:0">${escapeHtml(report.subject)}</b></span><b class="meal-history-chevron">${expanded ? '-' : '+'}</b></button>${expanded ? `<div class="bs-more" style="overflow-wrap:anywhere"><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0">${escapeHtml(report.reason)}</p><small>${metaText}<br>${date}</small></div>` : ''}</article>`;
+      return `<article class="bs-card"><button type="button" class="bs-row" data-report-toggle="${attr(String(report.id))}" aria-expanded="${expanded}"><span style="display:inline-flex;align-items:center;gap:8px;min-width:0">${arrow}<b style="min-width:0">${escapeHtml(report.subject)}</b></span><b class="meal-history-chevron">${expanded ? '-' : '+'}</b></button>${expanded ? `<div class="bs-more" style="overflow-wrap:anywhere"><p style="white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0">${escapeHtml(report.reason)}</p><small>${metaText}<br>${date}</small><div class="save-row" style="margin-top:8px"><button type="button" class="secondary" data-clear-report="${attr(String(report.id))}" aria-label="Delete" style="padding:0 12px;display:inline-grid;place-items:center">${ICON_DELETE}</button></div></div>` : ''}</article>`;
     }).join('');
+    const clearReportsBtn = (reportTab === 'mine' && reportsLoaded && visibleReports.length)
+      ? '<div class="save-row" style="margin:0 0 10px"><button type="button" style="border:0;background:transparent;color:#0787a9;font-weight:750;font-size:13px;padding:4px 2px;height:auto" data-clear-all-reports>Clear All</button></div>'
+      : '';
     const memberChips = members.map(member => `<button type="button" data-report-member="${attr(member.phone)}" class="${reportDraft.targetPhones.includes(member.phone) ? 'on' : ''}">${escapeHtml(member.name)}</button>`).join('');
     const body = reportTab === 'mine'
-      ? reportsLoaded ? reportCards || '<div class="empty-note">No reports yet.</div>' : '<div class="empty-note">Loading reports...</div>'
+      ? reportsLoaded ? `${clearReportsBtn}${reportCards || '<div class="empty-note">No reports yet.</div>'}` : '<div class="empty-note">Loading reports...</div>'
       : `<label>Who do you want to report?</label><div class="bs-chips">${memberChips || '<small>No other members have joined yet.</small>'}</div><div class="field"><label for="reportSubject">Subject</label><input id="reportSubject" maxlength="160" value="${attr(reportDraft.subject)}"></div><div class="field"><label for="reportReason">Reason</label><textarea id="reportReason" maxlength="2000">${escapeHtml(reportDraft.reason)}</textarea></div><button class="primary" id="submitMemberReport" ${members.length ? '' : 'disabled'}>Submit report</button>`;
     pageShell('Report', '', `<div class="bs"><div class="bs-tabs" style="grid-template-columns:1fr 1fr"><button type="button" data-report-tab="mine" class="${reportTab === 'mine' ? 'on' : ''}">Reports on me</button><button type="button" data-report-tab="add" class="${reportTab === 'add' ? 'on' : ''}">Report a member</button></div>${body}</div>`);
     $('contentPage').classList.add('bsw');
+    $('contentPage').querySelector('[data-clear-all-reports]')?.addEventListener('click', async () => {
+      if (!(await confirmPopup('Are you sure?'))) return;
+      hideHistoryItems('report', visibleReports.map(item => String(item.id)));
+      expandedReportId = null;
+      renderReportPage('mine');
+      toast('All reports cleared.');
+    });
+    $('contentPage').querySelectorAll('[data-clear-report]').forEach(btn => btn.addEventListener('click', async event => {
+      event.stopPropagation();
+      const reportId = btn.dataset.clearReport;
+      if (!reportId || !(await confirmPopup('Are you sure?'))) return;
+      hideHistoryItems('report', reportId);
+      if (String(expandedReportId) === String(reportId)) expandedReportId = null;
+      renderReportPage('mine');
+      toast('Report removed.');
+    }));
     $('contentPage').querySelectorAll('[data-report-tab]').forEach(button => button.addEventListener('click', () => {
       renderReportPage(button.dataset.reportTab);
     }));
