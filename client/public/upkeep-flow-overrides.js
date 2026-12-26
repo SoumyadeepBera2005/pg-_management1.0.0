@@ -2728,30 +2728,12 @@
     event.preventDefault();
     event.stopImmediatePropagation();
     if (!(await confirmPopup('Are you sure?'))) return;
-    const saved = JSON.parse(localStorage.getItem('upkeep_session_resume_v1') || 'null');
     const apiToken = localStorage.getItem('upkeep_api_session_v1');
     if (apiToken) {
       fetch(apiUrl('/api/auth/logout'), {
         method: 'POST',
         headers: { Authorization: `Bearer ${apiToken}` },
       }).catch(error => console.error('Could not leave community:', error));
-    }
-    if (saved?.phone && saved?.community) {
-      const type = saved.type === 'MESS' ? 'MESS' : 'PG';
-      const db = readDb();
-      const index = db.communities.findIndex(item => item.key === keyFor(type, saved.community));
-      if (index >= 0) {
-        const community = db.communities[index];
-        community.members = (community.members || []).filter(member => member.phone !== saved.phone);
-        if (!community.members.length) {
-          db.communities.splice(index, 1);
-        } else if (community.admin?.phone === saved.phone) {
-          const nextAdmin = community.members[0];
-          community.admin = { name: nextAdmin.name, phone: nextAdmin.phone };
-          nextAdmin.role = 'Admin';
-        }
-        writeDb(db);
-      }
     }
     localStorage.removeItem('upkeep_session_resume_v1');
     localStorage.removeItem('upkeep_api_session_v1');

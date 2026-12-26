@@ -195,40 +195,16 @@ router.post('/logout', requireAuth, async (req, res, next) => {
         'SELECT id FROM members WHERE room_id = ? AND id != ? ORDER BY schedule_order ASC, id ASC LIMIT 1',
         [req.auth.roomId, req.auth.memberId]
       );
-      const nextAdminId = otherMembers[0]?.id || null;
-      await conn.query('UPDATE rooms SET admin_member_id = ? WHERE id = ?', [
-        nextAdminId,
-        req.auth.roomId,
-      ]);
-    }
-
-    await conn.query(
-      `DELETE bs FROM bill_shares bs
-       JOIN bills b ON b.id = bs.bill_id
-       WHERE b.room_id = ? AND bs.member_name = ?`,
-      [req.auth.roomId, req.auth.memberName]
-    );
-    await conn.query(
-      `DELETE cm FROM chore_members cm
-       JOIN chores c ON c.id = cm.chore_id
-       WHERE c.room_id = ? AND cm.member_name = ?`,
-      [req.auth.roomId, req.auth.memberName]
-    );
-    await conn.query('DELETE FROM members WHERE id = ? AND room_id = ?', [
-      req.auth.memberId,
-      req.auth.roomId,
-    ]);
-
-    const [remainingMembers] = await conn.query(
-      'SELECT id FROM members WHERE room_id = ? ORDER BY schedule_order ASC, id ASC LIMIT 1',
-      [req.auth.roomId]
-    );
-    if (remainingMembers.length === 0) {
-      await conn.query('DELETE FROM rooms WHERE id = ?', [req.auth.roomId]);
+      if (otherMembers[0]?.id) {
+        await conn.query('UPDATE rooms SET admin_member_id = ? WHERE id = ?', [
+          otherMembers[0].id,
+          req.auth.roomId,
+        ]);
+      }
     }
 
     await conn.commit();
-    return res.json({ ok: true, roomDeleted: remainingMembers.length === 0 });
+    return res.json({ ok: true, roomDeleted: false });
   } catch (err) {
     if (conn) await conn.rollback().catch(() => {});
     return next(err);
