@@ -370,7 +370,16 @@ router.post('/:id/complete', requireAuth, async (req, res, next) => {
       [choreId]
     );
     const me = req.auth.memberName;
-    const myRow = cmRows.find((r) => r.member_name === me);
+    let myRow = cmRows.find((r) => r.member_name === me);
+    if (!myRow && (chore.turn_member_name === me || chore.next_member_name === me || chore.handover_to_name === me)) {
+      const nextSeq = cmRows.reduce((max, r) => Math.max(max, Number(r.sequence_order) || 0), -1) + 1;
+      await conn.query(
+        'INSERT INTO chore_members (chore_id, member_name, sequence_order) VALUES (?, ?, ?)',
+        [choreId, me, nextSeq]
+      );
+      myRow = { member_name: me, completed_at: null, sequence_order: nextSeq };
+      cmRows.push(myRow);
+    }
     if (!myRow) {
       await conn.rollback();
       return res.status(403).json({ error: 'You are not a member of this task' });
