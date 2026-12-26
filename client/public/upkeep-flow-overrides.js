@@ -1329,6 +1329,101 @@
     }
   };
 
+  function getAccurateGpsPosition() {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) {
+        reject(new Error('Location is not supported here. Enter the address manually.'));
+        return;
+      }
+      let bestPos = null;
+      let settled = false;
+      let watchId = null;
+      const finish = (pos, err) => {
+        if (settled) return;
+        settled = true;
+        if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+        clearTimeout(waitTimer);
+        if (pos) resolve(pos);
+        else reject(err || new Error('Could not get your location.'));
+      };
+      const waitTimer = setTimeout(() => {
+        if (bestPos) finish(bestPos);
+        else {
+          navigator.geolocation.getCurrentPosition(
+            pos => finish(pos),
+            err => finish(null, err),
+            { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
+          );
+        }
+      }, 6000);
+      watchId = navigator.geolocation.watchPosition(
+        pos => {
+          const acc = pos.coords?.accuracy || Infinity;
+          if (!bestPos || acc < (bestPos.coords?.accuracy || Infinity)) {
+            bestPos = pos;
+          }
+          if (acc <= 50) {
+            finish(bestPos);
+          }
+        },
+        err => {
+          if (bestPos) finish(bestPos);
+          else if (err?.code === 1) finish(null, err);
+        },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+      );
+    });
+  }
+
+  $('fetchLocation')?.addEventListener('click', async event => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const say = text => { if ($('locationStatus')) $('locationStatus').textContent = text; };
+    const fetchBtn = $('fetchLocation');
+    if (fetchBtn) fetchBtn.disabled = true;
+    say('Finding your exact location...');
+    try {
+      const pos = await getAccurateGpsPosition();
+      const { latitude: lat, longitude: lon } = pos.coords;
+      let value = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+      let found = false;
+      if (apiToken()) {
+        try {
+          const res = await fetch(apiUrl(`/api/rooms/reverse-geocode?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`), {
+            headers: { Authorization: `Bearer ${apiToken()}` },
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.address || data?.displayName) {
+              value = data.address || data.displayName;
+              found = true;
+            }
+          }
+        } catch { /* fallback to direct OSM */ }
+      }
+      if (!found) {
+        try {
+          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&zoom=18&addressdetails=1&accept-language=en`);
+          const data = await res.json();
+          if (data?.display_name) {
+            value = data.display_name;
+            found = true;
+          }
+        } catch { /* keep coordinate fallback */ }
+      }
+      saveCommunityLocation(value);
+      if ($('manualLocation')) $('manualLocation').value = value;
+      if ($('savedLocation')) $('savedLocation').textContent = `Saved location: ${value}`;
+      say(found ? 'Current address saved.' : 'Address not found, so coordinates were saved. You can type the address.');
+    } catch (error) {
+      say(error?.code === 1
+        ? 'Location permission denied. Allow location permission or enter the address manually.'
+        : (error?.message || 'Could not get your location. Allow permission or enter the address manually.'));
+    } finally {
+      if (fetchBtn) fetchBtn.disabled = false;
+    }
+  }, true);
+
   openPage = function (page) {
     if (activePageRoute !== page) pageBackStack.push({ page: activePageRoute });
     activePageRoute = page;

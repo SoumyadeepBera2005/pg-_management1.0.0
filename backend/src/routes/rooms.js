@@ -19,6 +19,39 @@ router.get('/rooms/current', requireAuth, async (req, res, next) => {
   }
 });
 
+router.get('/rooms/reverse-geocode', requireAuth, async (req, res) => {
+  const lat = Number(req.query.lat);
+  const lon = Number(req.query.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    return res.status(400).json({ error: 'Valid latitude and longitude are required.' });
+  }
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&zoom=18&addressdetails=1&accept-language=en`;
+    const response = await fetch(url, {
+      headers: { 'User-Agent': 'UpKeepApp/1.0 (pg-management)' },
+    });
+    if (!response.ok) {
+      return res.status(502).json({ error: 'OpenStreetMap lookup failed.' });
+    }
+    const data = await response.json();
+    const addr = data?.address || {};
+    const parts = [
+      addr.house_number && addr.road ? `${addr.house_number} ${addr.road}` : (addr.road || addr.pedestrian || addr.residential),
+      addr.neighbourhood || addr.suburb || addr.hamlet || addr.quarter,
+      addr.village || addr.town || addr.city_district || addr.city,
+      addr.state_district || addr.county,
+      addr.state,
+      addr.postcode,
+      addr.country,
+    ].map((s) => String(s || '').trim()).filter(Boolean);
+    const uniqueParts = parts.filter((item, idx) => parts.indexOf(item) === idx);
+    const formatted = uniqueParts.length >= 2 ? uniqueParts.join(', ') : (data?.display_name || '');
+    return res.json({ address: formatted, displayName: data?.display_name || '', postcode: addr.postcode || '' });
+  } catch {
+    return res.status(502).json({ error: 'Could not reach OpenStreetMap.' });
+  }
+});
+
 router.patch('/rooms/current/address', requireAuth, async (req, res, next) => {
   const address = String(req.body?.address ?? '').trim();
   let conn;
