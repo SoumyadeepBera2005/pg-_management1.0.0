@@ -26,27 +26,43 @@ router.get('/rooms/reverse-geocode', requireAuth, async (req, res) => {
     return res.status(400).json({ error: 'Valid latitude and longitude are required.' });
   }
   try {
-    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&zoom=18&addressdetails=1&accept-language=en`;
-    const response = await fetch(url, {
-      headers: { 'User-Agent': 'UpKeepApp/1.0 (pg-management)' },
-    });
-    if (!response.ok) {
+    const nomUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&zoom=18&addressdetails=1&extratags=1&namedetails=1&accept-language=en`;
+    const photonUrl = `https://photon.komoot.io/reverse?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&lang=en`;
+    const [nomRes, photonRes] = await Promise.allSettled([
+      fetch(nomUrl, { headers: { 'User-Agent': 'UpKeepApp/1.0 (pg-management)' } }),
+      fetch(photonUrl, { headers: { 'User-Agent': 'UpKeepApp/1.0 (pg-management)' } }),
+    ]);
+    const data = nomRes.status === 'fulfilled' && nomRes.value.ok ? await nomRes.value.json() : null;
+    const photonData = photonRes.status === 'fulfilled' && photonRes.value.ok ? await photonRes.value.json() : null;
+    const pProps = photonData?.features?.[0]?.properties || {};
+    if (!data && !photonData) {
       return res.status(502).json({ error: 'OpenStreetMap lookup failed.' });
     }
-    const data = await response.json();
     const addr = data?.address || {};
-    const parts = [
-      addr.house_number && addr.road ? `${addr.house_number} ${addr.road}` : (addr.road || addr.pedestrian || addr.residential),
-      addr.neighbourhood || addr.suburb || addr.hamlet || addr.quarter,
-      addr.village || addr.town || addr.city_district || addr.city,
-      addr.state_district || addr.county,
-      addr.state,
-      addr.postcode,
-      addr.country,
-    ].map((s) => String(s || '').trim()).filter(Boolean);
-    const uniqueParts = parts.filter((item, idx) => parts.indexOf(item) === idx);
+    const extra = data?.extratags || {};
+    const road = addr.house_number && addr.road
+      ? `${addr.house_number} ${addr.road}`
+      : (addr.road || addr.pedestrian || addr.footway || addr.path || addr.residential || pProps.street || '');
+    const placeName = (data?.name && data.name !== road && data.name !== addr.town && data.name !== addr.city) ? data.name : (pProps.name && pProps.name !== road ? pProps.name : '');
+    const para = addr.neighbourhood || addr.quarter || addr.hamlet || addr.locality || addr.suburb || pProps.district || pProps.locality || '';
+    const wardRaw = extra['addr:ward'] || addr.city_block || '';
+    const ward = wardRaw && !/ward/i.test(wardRaw) ? `Ward ${wardRaw}` : wardRaw;
+    const town = addr.village || addr.town || addr.city || pProps.city || pProps.town || '';
+    const district = addr.state_district || addr.county || pProps.county || '';
+    const state = addr.state || pProps.state || '';
+    const postcode = addr.postcode || pProps.postcode || '';
+    const country = addr.country || pProps.country || '';
+    const rawParts = [placeName, road, para, ward, town, district, state, postcode, country]
+      .map((s) => String(s || '').trim())
+      .filter(Boolean);
+    const uniqueParts = [];
+    for (const part of rawParts) {
+      if (!uniqueParts.some((existing) => existing.toLowerCase() === part.toLowerCase())) {
+        uniqueParts.push(part);
+      }
+    }
     const formatted = uniqueParts.length >= 2 ? uniqueParts.join(', ') : (data?.display_name || '');
-    return res.json({ address: formatted, displayName: data?.display_name || '', postcode: addr.postcode || '' });
+    return res.json({ address: formatted, displayName: data?.display_name || '', postcode });
   } catch {
     return res.status(502).json({ error: 'Could not reach OpenStreetMap.' });
   }

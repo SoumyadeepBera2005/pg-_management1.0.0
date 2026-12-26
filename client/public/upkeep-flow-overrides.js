@@ -1355,14 +1355,14 @@
             { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
           );
         }
-      }, 6000);
+      }, 8000);
       watchId = navigator.geolocation.watchPosition(
         pos => {
           const acc = pos.coords?.accuracy || Infinity;
           if (!bestPos || acc < (bestPos.coords?.accuracy || Infinity)) {
             bestPos = pos;
           }
-          if (acc <= 50) {
+          if (acc <= 30) {
             finish(bestPos);
           }
         },
@@ -1375,16 +1375,45 @@
     });
   }
 
+  function formatOsmParts(data, pProps = {}) {
+    const addr = data?.address || {};
+    const extra = data?.extratags || {};
+    const road = addr.house_number && addr.road
+      ? `${addr.house_number} ${addr.road}`
+      : (addr.road || addr.pedestrian || addr.footway || addr.path || addr.residential || pProps.street || '');
+    const placeName = (data?.name && data.name !== road && data.name !== addr.town && data.name !== addr.city)
+      ? data.name
+      : (pProps.name && pProps.name !== road ? pProps.name : '');
+    const para = addr.neighbourhood || addr.quarter || addr.hamlet || addr.locality || addr.suburb || pProps.district || pProps.locality || '';
+    const wardRaw = extra['addr:ward'] || addr.city_block || '';
+    const ward = wardRaw && !/ward/i.test(wardRaw) ? `Ward ${wardRaw}` : wardRaw;
+    const town = addr.village || addr.town || addr.city || pProps.city || pProps.town || '';
+    const district = addr.state_district || addr.county || pProps.county || '';
+    const state = addr.state || pProps.state || '';
+    const postcode = addr.postcode || pProps.postcode || '';
+    const country = addr.country || pProps.country || '';
+    const rawParts = [placeName, road, para, ward, town, district, state, postcode, country]
+      .map(s => String(s || '').trim())
+      .filter(Boolean);
+    const uniqueParts = [];
+    for (const part of rawParts) {
+      if (!uniqueParts.some(existing => existing.toLowerCase() === part.toLowerCase())) {
+        uniqueParts.push(part);
+      }
+    }
+    return uniqueParts.length >= 2 ? uniqueParts.join(', ') : (data?.display_name || '');
+  }
+
   $('fetchLocation')?.addEventListener('click', async event => {
     event.preventDefault();
     event.stopImmediatePropagation();
     const say = text => { if ($('locationStatus')) $('locationStatus').textContent = text; };
     const fetchBtn = $('fetchLocation');
     if (fetchBtn) fetchBtn.disabled = true;
-    say('Finding your exact location...');
+    say('Finding your exact GPS location...');
     try {
       const pos = await getAccurateGpsPosition();
-      const { latitude: lat, longitude: lon } = pos.coords;
+      const { latitude: lat, longitude: lon, accuracy } = pos.coords;
       let value = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
       let found = false;
       if (apiToken()) {
@@ -1403,10 +1432,15 @@
       }
       if (!found) {
         try {
-          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&zoom=18&addressdetails=1&accept-language=en`);
-          const data = await res.json();
-          if (data?.display_name) {
-            value = data.display_name;
+          const nomUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&zoom=18&addressdetails=1&extratags=1&namedetails=1&accept-language=en`;
+          const photonUrl = `https://photon.komoot.io/reverse?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&lang=en`;
+          const [nomRes, photonRes] = await Promise.allSettled([fetch(nomUrl), fetch(photonUrl)]);
+          const nomData = nomRes.status === 'fulfilled' && nomRes.value.ok ? await nomRes.value.json() : null;
+          const photonData = photonRes.status === 'fulfilled' && photonRes.value.ok ? await photonRes.value.json() : null;
+          const pProps = photonData?.features?.[0]?.properties || {};
+          const formatted = formatOsmParts(nomData, pProps);
+          if (formatted) {
+            value = formatted;
             found = true;
           }
         } catch { /* keep coordinate fallback */ }
@@ -1414,7 +1448,8 @@
       saveCommunityLocation(value);
       if ($('manualLocation')) $('manualLocation').value = value;
       if ($('savedLocation')) $('savedLocation').textContent = `Saved location: ${value}`;
-      say(found ? 'Current address saved.' : 'Address not found, so coordinates were saved. You can type the address.');
+      const accNote = Number.isFinite(accuracy) && accuracy > 150 ? ` (~${Math.round(accuracy)}m GPS accuracy — turn on precise GPS outdoors for exact PIN)` : '';
+      say(found ? `Current address saved.${accNote}` : 'Address not found, so coordinates were saved. You can type the address.');
     } catch (error) {
       say(error?.code === 1
         ? 'Location permission denied. Allow location permission or enter the address manually.'
