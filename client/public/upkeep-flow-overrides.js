@@ -2211,6 +2211,9 @@
       const body = sendHandover
         ? { memberName: [...document.querySelectorAll('[data-upkeep-delegate-member]')].find(select => select.dataset.upkeepDelegateMember === taskId)?.value }
         : undefined;
+      if (!syncedTaskData) {
+        try { syncedTaskData = JSON.parse(localStorage.getItem(`upkeep_tasks_${communityKey()}`) || 'null'); } catch { /* ignore */ }
+      }
       const prevTaskSnapshot = syncedTaskData ? JSON.parse(JSON.stringify(syncedTaskData)) : null;
       const targetTask = syncedTaskData?.tasks?.find(item => String(item.id) === String(taskId));
       if (targetTask) {
@@ -2259,7 +2262,12 @@
           const state = await response.json();
           if (!response.ok) throw new Error(state.error || 'Could not update this task handover.');
           taskSyncEpoch++;
-          applyTasksState(state);
+          const changed = applyTasksState(state);
+          if (changed) {
+            const heading = $('contentPage')?.querySelector('h1')?.textContent;
+            if (action === 'accept' && heading === 'Your Task') renderSharedList('mytasks');
+            else if ((action === 'handover' || action === 'delegate') && heading === 'My Delegation') renderHandoverTasks('delegation');
+          }
         })
         .catch(error => {
           if (prevTaskSnapshot) {
@@ -2651,7 +2659,12 @@
           const state = await response.json();
           if (!response.ok) throw new Error(state.error || 'Could not save this item.');
           taskSyncEpoch++;
-          applyTasksState(state);
+          const changed = applyTasksState(state);
+          if (changed) {
+            const heading = $('contentPage')?.querySelector('h1')?.textContent;
+            if (action === 'accept' && heading === 'Your Task') renderSharedList('mytasks');
+            else if ((action === 'handover' || action === 'delegate') && heading === 'My Delegation') renderHandoverTasks('delegation');
+          }
           const h = $('contentPage')?.querySelector('h1')?.textContent;
           if (h === 'Task Manage' || h === 'Your Task') renderSharedList('mytasks', h === 'Task Manage' ? 'all' : 'mine');
         })
