@@ -402,6 +402,10 @@
   let taskMutationInFlight = 0;
   let billSyncEpoch = 0;
   let taskSyncEpoch = 0;
+  let billMutationQueue = Promise.resolve();
+  let taskMutationQueue = Promise.resolve();
+  const resolvedBillIds = new Map();
+  const resolvedTaskIds = new Map();
 
   async function syncSharedManagement() {
     if (!apiToken() || !currentUser || !currentCommunity) return;
@@ -2255,32 +2259,31 @@
       }
       taskMutationInFlight++;
       taskSyncEpoch++;
-      fetch(apiUrl(`/api/chores/${encodeURIComponent(taskId)}/${action}`), {
-        method: 'POST', headers: apiHeaders(), ...(body ? { body: JSON.stringify(body) } : {}),
-      })
-        .then(async response => {
-          const state = await response.json();
-          if (!response.ok) throw new Error(state.error || 'Could not update this task handover.');
-          taskSyncEpoch++;
-          const changed = applyTasksState(state);
-          if (changed) {
-            const heading = $('contentPage')?.querySelector('h1')?.textContent;
-            if (action === 'accept' && heading === 'Your Task') renderSharedList('mytasks');
-            else if ((action === 'handover' || action === 'delegate') && heading === 'My Delegation') renderHandoverTasks('delegation');
-          }
-        })
-        .catch(error => {
-          if (prevTaskSnapshot) {
-            syncedTaskData = prevTaskSnapshot;
-            writeTasksToStorage(prevTaskSnapshot);
-          }
+      taskMutationQueue = taskMutationQueue.then(async () => {
+        const realTaskId = resolvedTaskIds.get(String(taskId)) || taskId;
+        const response = await fetch(apiUrl(`/api/chores/${encodeURIComponent(realTaskId)}/${action}`), {
+          method: 'POST', headers: apiHeaders(), ...(body ? { body: JSON.stringify(body) } : {}),
+        });
+        const state = await response.json();
+        if (!response.ok) throw new Error(state.error || 'Could not update this task handover.');
+        taskSyncEpoch++;
+        const changed = applyTasksState(state);
+        if (changed) {
           const heading = $('contentPage')?.querySelector('h1')?.textContent;
-          if (heading === 'Your Task') renderSharedList('mytasks');
-          else if (heading === 'My Delegation') renderHandoverTasks('delegation');
-          else if (heading === 'My Undertaking') renderHandoverTasks('undertaking');
-          toast(error.message);
-        })
-        .finally(() => { taskMutationInFlight = Math.max(0, taskMutationInFlight - 1); });
+          if (action === 'accept' && heading === 'Your Task') renderSharedList('mytasks');
+          else if ((action === 'handover' || action === 'delegate') && heading === 'My Delegation') renderHandoverTasks('delegation');
+        }
+      }).catch(error => {
+        if (prevTaskSnapshot) {
+          syncedTaskData = prevTaskSnapshot;
+          writeTasksToStorage(prevTaskSnapshot);
+        }
+        const heading = $('contentPage')?.querySelector('h1')?.textContent;
+        if (heading === 'Your Task') renderSharedList('mytasks');
+        else if (heading === 'My Delegation') renderHandoverTasks('delegation');
+        else if (heading === 'My Undertaking') renderHandoverTasks('undertaking');
+        toast(error.message);
+      }).finally(() => { taskMutationInFlight = Math.max(0, taskMutationInFlight - 1); });
       return;
     }
     const editTask = event.target.closest('[data-upkeep-edit-task]');
@@ -2481,6 +2484,9 @@
         ? apiUrl(`/api/bills/${encodeURIComponent(targetId)}/pay`)
         : apiUrl(`/api/chores/${encodeURIComponent(targetId)}/complete`);
       if (payBill) {
+        if (!syncedBillData) {
+          try { syncedBillData = JSON.parse(localStorage.getItem(`upkeep_bills_${communityKey()}`) || 'null'); } catch { /* ignore */ }
+        }
         const prevBillSnapshot = syncedBillData ? JSON.parse(JSON.stringify(syncedBillData)) : null;
         const targetBill = syncedBillData?.bills?.find(item => String(item.id) === String(targetId));
         if (targetBill) {
@@ -2502,27 +2508,29 @@
         billMutationInFlight++;
         billSyncEpoch++;
         const optimisticBillSig = JSON.stringify((syncedBillData?.bills || []).map(b => [b.name, b.turn, Object.keys(b.paid || {}).filter(k => b.paid[k])]));
-        fetch(endpoint, { method: 'POST', headers: apiHeaders() })
-          .then(async response => {
-            const state = await response.json();
-            if (!response.ok) throw new Error(state.error || 'Could not save this update.');
-            billSyncEpoch++;
-            applyBillsState(state);
-            const serverBillSig = JSON.stringify((syncedBillData?.bills || []).map(b => [b.name, b.turn, Object.keys(b.paid || {}).filter(k => b.paid[k])]));
-            if (optimisticBillSig !== serverBillSig && $('contentPage')?.querySelector('h1')?.textContent === 'Your Bills') {
-              renderSharedList('bills');
-            }
-          })
-          .catch(error => {
-            if (prevBillSnapshot) {
-              syncedBillData = prevBillSnapshot;
-              writeBillsToStorage(prevBillSnapshot);
-            }
-            if ($('contentPage')?.querySelector('h1')?.textContent === 'Your Bills') renderSharedList('bills');
-            toast(error.message);
-          })
-          .finally(() => { billMutationInFlight = Math.max(0, billMutationInFlight - 1); });
+        billMutationQueue = billMutationQueue.then(async () => {
+          const realBillId = resolvedBillIds.get(String(targetId)) || targetId;
+          const response = await fetch(apiUrl(`/api/bills/${encodeURIComponent(realBillId)}/pay`), { method: 'POST', headers: apiHeaders() });
+          const state = await response.json();
+          if (!response.ok) throw new Error(state.error || 'Could not save this update.');
+          billSyncEpoch++;
+          applyBillsState(state);
+          const serverBillSig = JSON.stringify((syncedBillData?.bills || []).map(b => [b.name, b.turn, Object.keys(b.paid || {}).filter(k => b.paid[k])]));
+          if (optimisticBillSig !== serverBillSig && $('contentPage')?.querySelector('h1')?.textContent === 'Your Bills') {
+            renderSharedList('bills');
+          }
+        }).catch(error => {
+          if (prevBillSnapshot) {
+            syncedBillData = prevBillSnapshot;
+            writeBillsToStorage(prevBillSnapshot);
+          }
+          if ($('contentPage')?.querySelector('h1')?.textContent === 'Your Bills') renderSharedList('bills');
+          toast(error.message);
+        }).finally(() => { billMutationInFlight = Math.max(0, billMutationInFlight - 1); });
       } else {
+        if (!syncedTaskData) {
+          try { syncedTaskData = JSON.parse(localStorage.getItem(`upkeep_tasks_${communityKey()}`) || 'null'); } catch { /* ignore */ }
+        }
         const prevTaskSnapshot = syncedTaskData ? JSON.parse(JSON.stringify(syncedTaskData)) : null;
         const targetTask = syncedTaskData?.tasks?.find(item => String(item.id) === String(targetId));
         if (targetTask) {
@@ -2540,26 +2548,25 @@
         taskMutationInFlight++;
         taskSyncEpoch++;
         const optimisticTaskSig = JSON.stringify((syncedTaskData?.tasks || []).map(t => [t.id, t.turn, t.handoverStatus, t.to]));
-        fetch(endpoint, { method: 'POST', headers: apiHeaders() })
-          .then(async response => {
-            const state = await response.json();
-            if (!response.ok) throw new Error(state.error || 'Could not save this update.');
-            taskSyncEpoch++;
-            applyTasksState(state);
-            const serverTaskSig = JSON.stringify((syncedTaskData?.tasks || []).map(t => [t.id, t.turn, t.handoverStatus, t.to]));
-            if (optimisticTaskSig !== serverTaskSig && $('contentPage')?.querySelector('h1')?.textContent === 'Your Task') {
-              renderSharedList('mytasks');
-            }
-          })
-          .catch(error => {
-            if (prevTaskSnapshot) {
-              syncedTaskData = prevTaskSnapshot;
-              writeTasksToStorage(prevTaskSnapshot);
-            }
-            if ($('contentPage')?.querySelector('h1')?.textContent === 'Your Task') renderSharedList('mytasks');
-            toast(error.message);
-          })
-          .finally(() => { taskMutationInFlight = Math.max(0, taskMutationInFlight - 1); });
+        taskMutationQueue = taskMutationQueue.then(async () => {
+          const realTaskId = resolvedTaskIds.get(String(targetId)) || targetId;
+          const response = await fetch(apiUrl(`/api/chores/${encodeURIComponent(realTaskId)}/complete`), { method: 'POST', headers: apiHeaders() });
+          const state = await response.json();
+          if (!response.ok) throw new Error(state.error || 'Could not save this update.');
+          taskSyncEpoch++;
+          applyTasksState(state);
+          const serverTaskSig = JSON.stringify((syncedTaskData?.tasks || []).map(t => [t.id, t.turn, t.handoverStatus, t.to]));
+          if (optimisticTaskSig !== serverTaskSig && $('contentPage')?.querySelector('h1')?.textContent === 'Your Task') {
+            renderSharedList('mytasks');
+          }
+        }).catch(error => {
+          if (prevTaskSnapshot) {
+            syncedTaskData = prevTaskSnapshot;
+            writeTasksToStorage(prevTaskSnapshot);
+          }
+          if ($('contentPage')?.querySelector('h1')?.textContent === 'Your Task') renderSharedList('mytasks');
+          toast(error.message);
+        }).finally(() => { taskMutationInFlight = Math.max(0, taskMutationInFlight - 1); });
       }
       return;
     }
@@ -2622,25 +2629,26 @@
       toast('Bill added for the community');
       billMutationInFlight++;
       billSyncEpoch++;
-      fetch(apiUrl('/api/bills'), { method: 'POST', headers: apiHeaders(), body: JSON.stringify(body) })
-        .then(async response => {
-          const state = await response.json();
-          if (!response.ok) throw new Error(state.error || 'Could not save this item.');
-          billSyncEpoch++;
-          applyBillsState(state);
-          const h = $('contentPage')?.querySelector('h1')?.textContent;
-          if (h === 'Bill Sharing' || h === 'Your Bills') renderSharedList('bills', returnBillView);
-        })
-        .catch(error => {
-          if (prevBillSnapshot) {
-            syncedBillData = prevBillSnapshot;
-            writeBillsToStorage(prevBillSnapshot);
-          }
-          const h = $('contentPage')?.querySelector('h1')?.textContent;
-          if (h === 'Bill Sharing' || h === 'Your Bills') renderSharedList('bills', returnBillView);
-          toast(error.message);
-        })
-        .finally(() => { billMutationInFlight = Math.max(0, billMutationInFlight - 1); });
+      billMutationQueue = billMutationQueue.then(async () => {
+        const beforeIds = new Set((syncedBillData?.bills || []).map(b => String(b.id)));
+        const response = await fetch(apiUrl('/api/bills'), { method: 'POST', headers: apiHeaders(), body: JSON.stringify(body) });
+        const state = await response.json();
+        if (!response.ok) throw new Error(state.error || 'Could not save this item.');
+        billSyncEpoch++;
+        applyBillsState(state);
+        const created = (syncedBillData?.bills || []).find(b => !beforeIds.has(String(b.id)) && b.name === body.title);
+        if (created) resolvedBillIds.set(String(tempBill.id), String(created.id));
+        const h = $('contentPage')?.querySelector('h1')?.textContent;
+        if (h === 'Bill Sharing' || h === 'Your Bills') renderSharedList('bills', returnBillView);
+      }).catch(error => {
+        if (prevBillSnapshot) {
+          syncedBillData = prevBillSnapshot;
+          writeBillsToStorage(prevBillSnapshot);
+        }
+        const h = $('contentPage')?.querySelector('h1')?.textContent;
+        if (h === 'Bill Sharing' || h === 'Your Bills') renderSharedList('bills', returnBillView);
+        toast(error.message);
+      }).finally(() => { billMutationInFlight = Math.max(0, billMutationInFlight - 1); });
     } else {
       const prevTaskSnapshot = syncedTaskData ? JSON.parse(JSON.stringify(syncedTaskData)) : null;
       const tempTask = {
@@ -2662,30 +2670,26 @@
       toast('Task added for the community');
       taskMutationInFlight++;
       taskSyncEpoch++;
-      fetch(apiUrl('/api/chores'), { method: 'POST', headers: apiHeaders(), body: JSON.stringify(body) })
-        .then(async response => {
-          const state = await response.json();
-          if (!response.ok) throw new Error(state.error || 'Could not save this item.');
-          taskSyncEpoch++;
-          const changed = applyTasksState(state);
-          if (changed) {
-            const heading = $('contentPage')?.querySelector('h1')?.textContent;
-            if (action === 'accept' && heading === 'Your Task') renderSharedList('mytasks');
-            else if ((action === 'handover' || action === 'delegate') && heading === 'My Delegation') renderHandoverTasks('delegation');
-          }
-          const h = $('contentPage')?.querySelector('h1')?.textContent;
-          if (h === 'Task Manage' || h === 'Your Task') renderSharedList('mytasks', h === 'Task Manage' ? 'all' : 'mine');
-        })
-        .catch(error => {
-          if (prevTaskSnapshot) {
-            syncedTaskData = prevTaskSnapshot;
-            writeTasksToStorage(prevTaskSnapshot);
-          }
-          const h = $('contentPage')?.querySelector('h1')?.textContent;
-          if (h === 'Task Manage' || h === 'Your Task') renderSharedList('mytasks', h === 'Task Manage' ? 'all' : 'mine');
-          toast(error.message);
-        })
-        .finally(() => { taskMutationInFlight = Math.max(0, taskMutationInFlight - 1); });
+      taskMutationQueue = taskMutationQueue.then(async () => {
+        const beforeIds = new Set((syncedTaskData?.tasks || []).map(t => String(t.id)));
+        const response = await fetch(apiUrl('/api/chores'), { method: 'POST', headers: apiHeaders(), body: JSON.stringify(body) });
+        const state = await response.json();
+        if (!response.ok) throw new Error(state.error || 'Could not save this item.');
+        taskSyncEpoch++;
+        applyTasksState(state);
+        const created = (syncedTaskData?.tasks || []).find(t => !beforeIds.has(String(t.id)) && t.name === body.name);
+        if (created) resolvedTaskIds.set(String(tempTask.id), String(created.id));
+        const h = $('contentPage')?.querySelector('h1')?.textContent;
+        if (h === 'Task Manage' || h === 'Your Task') renderSharedList('mytasks', h === 'Task Manage' ? 'all' : 'mine');
+      }).catch(error => {
+        if (prevTaskSnapshot) {
+          syncedTaskData = prevTaskSnapshot;
+          writeTasksToStorage(prevTaskSnapshot);
+        }
+        const h = $('contentPage')?.querySelector('h1')?.textContent;
+        if (h === 'Task Manage' || h === 'Your Task') renderSharedList('mytasks', h === 'Task Manage' ? 'all' : 'mine');
+        toast(error.message);
+      }).finally(() => { taskMutationInFlight = Math.max(0, taskMutationInFlight - 1); });
     }
   }, true);
 
