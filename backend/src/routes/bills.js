@@ -191,11 +191,6 @@ router.delete('/:id', requireAuth, async (req, res, next) => {
       await conn.rollback();
       return res.status(403).json({ error: 'Only the member who added this bill can delete it.' });
     }
-    const [shares] = await conn.query('SELECT paid_at FROM bill_shares WHERE bill_id = ?', [billId]);
-    if (rows[0].last_at != null || shares.some(share => share.paid_at != null)) {
-      await conn.rollback();
-      return res.status(409).json({ error: 'This bill cannot be deleted after someone has paid.' });
-    }
     await conn.query('DELETE FROM bills WHERE id = ? AND room_id = ?', [billId, req.auth.roomId]);
     await conn.commit();
     return res.json(await getBillsSnapshot(conn, req.auth.roomId));

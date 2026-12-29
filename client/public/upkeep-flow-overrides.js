@@ -2268,11 +2268,13 @@
         const state = await response.json();
         if (!response.ok) throw new Error(state.error || 'Could not update this task handover.');
         taskSyncEpoch++;
-        const changed = applyTasksState(state);
-        if (changed) {
-          const heading = $('contentPage')?.querySelector('h1')?.textContent;
-          if (action === 'accept' && heading === 'Your Task') renderSharedList('mytasks');
-          else if ((action === 'handover' || action === 'delegate') && heading === 'My Delegation') renderHandoverTasks('delegation');
+        if (taskMutationInFlight <= 1) {
+          const changed = applyTasksState(state);
+          if (changed) {
+            const heading = $('contentPage')?.querySelector('h1')?.textContent;
+            if (action === 'accept' && heading === 'Your Task') renderSharedList('mytasks');
+            else if ((action === 'handover' || action === 'delegate') && heading === 'My Delegation') renderHandoverTasks('delegation');
+          }
         }
       }).catch(error => {
         if (prevTaskSnapshot) {
@@ -2439,11 +2441,11 @@
         return;
       }
       const localBillId = deleteBill?.dataset.upkeepDeleteBill || saveBill?.dataset.upkeepSaveEdit;
+      if (deleteBill && !(await confirmPopup('Are you sure?'))) return;
       try {
-        const billId = await resolveRemoteBillId(localBillId);
+        const billId = resolvedBillIds.get(String(localBillId)) || await resolveRemoteBillId(localBillId);
         let response;
         if (deleteBill) {
-          if (!(await confirmPopup('Are you sure?'))) return;
           response = await fetch(apiUrl(`/api/bills/${encodeURIComponent(billId)}`), { method: 'DELETE', headers: apiHeaders() });
         } else {
           const title = $('editBillName').value.trim();
@@ -2515,10 +2517,12 @@
           const state = await response.json();
           if (!response.ok) throw new Error(state.error || 'Could not save this update.');
           billSyncEpoch++;
-          applyBillsState(state);
-          const serverBillSig = JSON.stringify((syncedBillData?.bills || []).map(b => [b.name, b.turn, Object.keys(b.paid || {}).filter(k => b.paid[k])]));
-          if (optimisticBillSig !== serverBillSig && $('contentPage')?.querySelector('h1')?.textContent === 'Your Bills') {
-            renderSharedList('bills');
+          if (billMutationInFlight <= 1) {
+            applyBillsState(state);
+            const serverBillSig = JSON.stringify((syncedBillData?.bills || []).map(b => [b.name, b.turn, Object.keys(b.paid || {}).filter(k => b.paid[k])]));
+            if (optimisticBillSig !== serverBillSig && $('contentPage')?.querySelector('h1')?.textContent === 'Your Bills') {
+              renderSharedList('bills');
+            }
           }
         }).catch(error => {
           if (prevBillSnapshot) {
@@ -2555,10 +2559,12 @@
           const state = await response.json();
           if (!response.ok) throw new Error(state.error || 'Could not save this update.');
           taskSyncEpoch++;
-          applyTasksState(state);
-          const serverTaskSig = JSON.stringify((syncedTaskData?.tasks || []).map(t => [t.id, t.turn, t.handoverStatus, t.to]));
-          if (optimisticTaskSig !== serverTaskSig && $('contentPage')?.querySelector('h1')?.textContent === 'Your Task') {
-            renderSharedList('mytasks');
+          if (taskMutationInFlight <= 1) {
+            applyTasksState(state);
+            const serverTaskSig = JSON.stringify((syncedTaskData?.tasks || []).map(t => [t.id, t.turn, t.handoverStatus, t.to]));
+            if (optimisticTaskSig !== serverTaskSig && $('contentPage')?.querySelector('h1')?.textContent === 'Your Task') {
+              renderSharedList('mytasks');
+            }
           }
         }).catch(error => {
           if (prevTaskSnapshot) {
@@ -2636,11 +2642,13 @@
         const state = await response.json();
         if (!response.ok) throw new Error(state.error || 'Could not save this item.');
         billSyncEpoch++;
-        applyBillsState(state);
-        const created = (syncedBillData?.bills || []).find(b => !beforeIds.has(String(b.id)) && b.name === body.title);
-        if (created) resolvedBillIds.set(String(tempBill.id), String(created.id));
-        const h = $('contentPage')?.querySelector('h1')?.textContent;
-        if (h === 'Bill Sharing' || h === 'Your Bills') renderSharedList('bills', returnBillView);
+        const createdBill = (state.bills || []).find(b => !beforeIds.has(String(b.id)) && b.t === body.title);
+        if (createdBill) resolvedBillIds.set(String(tempBill.id), String(createdBill.id));
+        if (billMutationInFlight <= 1) {
+          applyBillsState(state);
+          const h = $('contentPage')?.querySelector('h1')?.textContent;
+          if (h === 'Bill Sharing' || h === 'Your Bills') renderSharedList('bills', returnBillView);
+        }
       }).catch(error => {
         if (prevBillSnapshot) {
           syncedBillData = prevBillSnapshot;
@@ -2677,11 +2685,13 @@
         const state = await response.json();
         if (!response.ok) throw new Error(state.error || 'Could not save this item.');
         taskSyncEpoch++;
-        applyTasksState(state);
-        const created = (syncedTaskData?.tasks || []).find(t => !beforeIds.has(String(t.id)) && t.name === body.name);
-        if (created) resolvedTaskIds.set(String(tempTask.id), String(created.id));
-        const h = $('contentPage')?.querySelector('h1')?.textContent;
-        if (h === 'Task Manage' || h === 'Your Task') renderSharedList('mytasks', h === 'Task Manage' ? 'all' : 'mine');
+        const createdTask = (state.chores || []).find(t => !beforeIds.has(String(t.id)) && t.n === body.name);
+        if (createdTask) resolvedTaskIds.set(String(tempTask.id), String(createdTask.id));
+        if (taskMutationInFlight <= 1) {
+          applyTasksState(state);
+          const h = $('contentPage')?.querySelector('h1')?.textContent;
+          if (h === 'Task Manage' || h === 'Your Task') renderSharedList('mytasks', h === 'Task Manage' ? 'all' : 'mine');
+        }
       }).catch(error => {
         if (prevTaskSnapshot) {
           syncedTaskData = prevTaskSnapshot;
