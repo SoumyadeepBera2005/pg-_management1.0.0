@@ -140,6 +140,14 @@
   const communityMembers = () => readDb().communities.find(item => item.key === communityKey())?.members || [];
   const phoneForName = (name, members) => members.find(member => member.name === name)?.phone || '';
 
+  function writeBillsToStorage(data) {
+    if (!data) return;
+    try { localStorage.setItem(`upkeep_bills_${communityKey()}`, JSON.stringify(data)); } catch { /* ignore */ }
+  }
+  function writeTasksToStorage(data) {
+    if (!data) return;
+    try { localStorage.setItem(`upkeep_tasks_${communityKey()}`, JSON.stringify(data)); } catch { /* ignore */ }
+  }
   function applyBillsState(state) {
     const members = communityMembers();
     const namesByPhone = Object.fromEntries(members.map(member => [member.phone, member.name]));
