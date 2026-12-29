@@ -2501,13 +2501,17 @@
         toast('Payment done');
         billMutationInFlight++;
         billSyncEpoch++;
+        const optimisticBillSig = JSON.stringify((syncedBillData?.bills || []).map(b => [b.name, b.turn, Object.keys(b.paid || {}).filter(k => b.paid[k])]));
         fetch(endpoint, { method: 'POST', headers: apiHeaders() })
           .then(async response => {
             const state = await response.json();
             if (!response.ok) throw new Error(state.error || 'Could not save this update.');
             billSyncEpoch++;
             applyBillsState(state);
-            if ($('contentPage')?.querySelector('h1')?.textContent === 'Your Bills') renderSharedList('bills');
+            const serverBillSig = JSON.stringify((syncedBillData?.bills || []).map(b => [b.name, b.turn, Object.keys(b.paid || {}).filter(k => b.paid[k])]));
+            if (optimisticBillSig !== serverBillSig && $('contentPage')?.querySelector('h1')?.textContent === 'Your Bills') {
+              renderSharedList('bills');
+            }
           })
           .catch(error => {
             if (prevBillSnapshot) {
@@ -2535,13 +2539,17 @@
         toast('Work completed');
         taskMutationInFlight++;
         taskSyncEpoch++;
+        const optimisticTaskSig = JSON.stringify((syncedTaskData?.tasks || []).map(t => [t.id, t.turn, t.handoverStatus, t.to]));
         fetch(endpoint, { method: 'POST', headers: apiHeaders() })
           .then(async response => {
             const state = await response.json();
             if (!response.ok) throw new Error(state.error || 'Could not save this update.');
             taskSyncEpoch++;
             applyTasksState(state);
-            if ($('contentPage')?.querySelector('h1')?.textContent === 'Your Task') renderSharedList('mytasks');
+            const serverTaskSig = JSON.stringify((syncedTaskData?.tasks || []).map(t => [t.id, t.turn, t.handoverStatus, t.to]));
+            if (optimisticTaskSig !== serverTaskSig && $('contentPage')?.querySelector('h1')?.textContent === 'Your Task') {
+              renderSharedList('mytasks');
+            }
           })
           .catch(error => {
             if (prevTaskSnapshot) {
