@@ -511,17 +511,18 @@
   }
 
   async function syncVisibleTaskPage() {
-    if (taskLifecycleSyncBusy || !apiToken() || !currentUser || $('homePage')?.style.display !== 'none') return;
+    if (taskLifecycleSyncBusy || taskMutationInFlight > 0 || !apiToken() || !currentUser || $('homePage')?.style.display !== 'none') return;
     const workspace = $('contentPage');
     const heading = workspace?.querySelector('h1')?.textContent;
     const isTaskPage = ['Your Task', 'Task Manage', 'Tasks History', 'My Delegation', 'My Undertaking'].includes(heading);
     if (!isTaskPage) return;
     taskLifecycleSyncBusy = true;
+    const startTaskEpoch = taskSyncEpoch;
     try {
       const response = await fetch(apiUrl('/api/chores'), { headers: { Authorization: `Bearer ${apiToken()}` } });
       const state = await response.json();
       if ($('homePage')?.style.display !== 'none' || $('contentPage')?.style.display === 'none') return;
-      if (!response.ok || !applyTasksState(state)) return;
+      if (!response.ok || taskMutationInFlight > 0 || startTaskEpoch !== taskSyncEpoch || !applyTasksState(state)) return;
       if (heading === 'Your Task') renderSharedList('mytasks');
       else if (heading === 'My Delegation') renderHandoverTasks('delegation');
       else if (heading === 'My Undertaking') renderHandoverTasks('undertaking');
